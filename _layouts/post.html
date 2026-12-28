@@ -1,0 +1,9 @@
+---
+layout: default
+---
+<article>
+<time datetime="{{ page.date | date: '%F' }}">{{ page.date | date: '%Y.%m.%d' }}</time>
+<h1>{{ page.title | escape }}</h1>
+{{ content }}
+<a href="/">← 全部手记</a>
+</article>
