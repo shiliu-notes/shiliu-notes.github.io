@@ -1033,10 +1033,10 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
         <li><a href="#sec-why-serial">1. 为什么单槽 Agent 会串行</a></li>
         <li><a href="#sec-four-layers">2. 四层非阻塞机制拆解</a></li>
         <li><a href="#sec-causality">3. Codex 执行与 Dot 协调的分工</a></li>
-        <li><a href="#sec-team">4. 不止开 Worker，还能“带团队”</a></li>
+        <li><a href="#sec-team">4. 跨会话 Coordinator：管理已有 Agent</a></li>
         <li><a href="#sec-rwlock">5. RwLock 并发调度实验</a></li>
         <li><a href="#sec-pillars">6. 并发不乱套的五根支柱</a></li>
-        <li><a href="#sec-compare">7. 架构 9 维对照表</a></li>
+        <li><a href="#sec-compare">7. 架构 10 维对照表</a></li>
         <li><a href="#sec-limits">8. 风险观察与当前边界</a></li>
         <li><a href="#sec-code">9. 最小可复刻代码骨架</a></li>
         <li><a href="#sec-refs">参考资料</a></li>
@@ -1053,7 +1053,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
         </div>
         
         <p class="lead">
-          你让一个 Agent 先跑测试，又想让它查另一项日志，还想中途补一句需求。若入口和执行绑定得太紧，人就只能反复切窗口、等进度、搬上下文。OpenAI 的 <strong>Codex + Dot</strong> 带来的不同体验，不只是模型输出快，而是可以从 <strong>Coordinator 与 Worker 分工，以及四层非阻塞机制</strong> 来理解：把接单、执行、等待和验收分开。
+          假设你已经分别开了三个独立 Codex 会话：一个在开发，一个在跑测试，一个在整理文档。你想知道各自进展，给测试会话追加任务，并让开发会话修复验收发现的问题。传统做法是自己切窗口、读日志、搬上下文。OpenAI 的 <strong>Codex + Dot</strong> 带来的关键变化，是让一个长期交互的 <strong>Coordinator 管理多个独立会话</strong>，包括在可访问、支持和授权范围内跟进已有任务，而不必把所有工作重新拆成自己刚创建的 Subagent。<strong>非阻塞是支撑这种协作的运行时能力；跨会话管理才是用户感受到的产品变化。</strong>
         </p>
 
         <div class="kpi-grid">
@@ -1078,7 +1078,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
         <div class="callout">
           <div class="callout-title">一句话看懂本质差异</div>
           <p>
-            <strong>Coordinator 管工作，Worker 干具体活。</strong> Coordinator–Worker（也常称 Orchestrator–Workers）是已有的分工模式，Anthropic 在 <a href="https://www.anthropic.com/research/building-effective-agents" target="_blank" rel="noopener noreferrer">2024 年的工程文章</a>中已经介绍。Coordinator 负责目标、依赖、派发、复核、返工和汇报；Worker 在约束内产出可验证结果。<strong>编排（orchestration）</strong>决定任务何时交给谁、何时汇总，<strong>事件驱动运行时</strong>则让等待与执行解耦、通过状态及事件再推进。三者组合，才让人不必亲自盯每个窗口；不是开了多 Agent 就自然能持续工作。
+            <strong>Coordinator 管工作，Worker 干具体活。</strong> Coordinator–Worker（也常称 Orchestrator–Workers）是已有的分工模式，Anthropic 在 <a href="https://www.anthropic.com/research/building-effective-agents" target="_blank" rel="noopener noreferrer">2024 年的工程文章</a>中已经介绍。Coordinator 负责目标、依赖、派发、复核、返工和汇报；Worker 在约束内产出可验证结果。<strong>编排（orchestration）</strong>决定任务何时交给谁、何时汇总，<strong>事件驱动运行时</strong>则让等待与执行解耦、通过状态及事件再推进。三者组合，才让人不必亲自盯每个窗口；不是开了多 Agent 就自然能持续工作。关键在于管理者的责任跨越单个任务及会话的生命周期。<a href="#sec-team">第 4 节</a>专门讨论独立会话的管理、验收与返工。
           </p>
         </div>
 
@@ -1341,7 +1341,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
         </p>
 
         <div class="tab-bar" aria-label="四层快速跳转">
-          <a class="tab-btn active" href="#layer-1">L1 会话级：异步派单</a>
+          <a class="tab-btn active" href="#layer-1">L1 跨会话：派单与管理</a>
           <a class="tab-btn" href="#layer-2">L2 Turn 级：中途插话</a>
           <a class="tab-btn" href="#layer-3">L3 工具级：边吐边跑</a>
           <a class="tab-btn" href="#layer-4">L4 长任务级：异步等待</a>
@@ -1349,9 +1349,9 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 
         <!-- L1 -->
         <div class="layer-block" id="layer-1">
-          <h3><span class="layer-badge l1">L1</span>会话级非阻塞：Coordinator 与 Worker 分工</h3>
+          <h3><span class="layer-badge l1">L1</span>会话级非阻塞：Coordinator 管理多个会话</h3>
           <p>
-            <strong>L1 说的是角色分工与任务编排：</strong>你面对的 Coordinator 登记目标、拆任务、决定并行依赖，交给 Worker；Worker 独立完成子任务，回传产物及证据。Coordinator 收到结果后负责复核，没达标就要求返工，必要时汇合结果或升级给人。一个参考运行时可以把派发、追加反馈、等待结果设计成独立操作；异步派单返回任务标识不必同步等 Worker 完成。
+            <strong>L1 说的是角色分工与任务编排：</strong>你面对的 Coordinator 登记目标、拆任务、决定并行依赖，交给 Worker；Worker 独立完成子任务，回传产物及证据。Coordinator 收到结果后负责复核，没达标就要求返工，必要时汇合结果或升级给人。一个参考运行时可以把派发、追加反馈、等待结果设计成独立操作；异步派单返回任务标识不必同步等 Worker 完成。进一步，Coordinator 还可通过受控会话发现与寻址对既有会话派发后续工作：不必创建新的子 Agent，也不必承接对方的完整上下文。能否继续既有会话取决于实际接口与权限。
           </p>
 
           <div class="diagram-box">
@@ -1913,14 +1913,58 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 
       <!-- Section 4: Managing Other Codex Sessions ("Leading a Team") -->
       <section id="sec-team">
-        <h2>4. 不止启动 Worker，还能“带团队”：Dot 如何管理其他 Codex Session</h2>
+        <h2>4. 跨会话 Coordinator：Dot 如何管理多个独立 Codex Session</h2>
         <p>
-          很多人一开始关注 Dot 能一次发多少个任务，但更关键的是 <strong>Coordinator 能像项目负责人一样管理多个 Worker：</strong>不只是派活，还要持有目标、验收标准、当前进度和风险；分别查产物、需要时返工，最后报告可验证结论。公开指南已展示从 Dot 主对话发起独立 Codex/ChatGPT 任务、检查结果和跟进修改。这是协作能力，不是某套内部数据结构的证明。
+          很多人一开始关注 Dot 能一次发多少个任务，但更关键的是 <strong>Coordinator 可以独立于任何一个执行会话存在，持续管理一组不同生命周期的工作。</strong> 你可以单独打开 Codex 做开发、调研、测试，再由协调者在实际可访问、可发送且授权的范围内跟进这些既有会话；也可以由协调者发起新会话。它需要持有目标、验收标准、当前进展与风险，分别审查产物、要求返工，最后报告可验证结论。<a href="https://developers.openai.com/training/walkthroughs/dots/work-and-codex" target="_blank" rel="noopener noreferrer">公开指南</a>明确展示了独立任务、统一跟进和结果复核；既有会话的管理范围依客户端、设备连接及权限而异。以下是对这类产品能力的参考抽象，不是内部实现说明。
         </p>
+
+        <div class="callout">
+          <div class="callout-title">为什么不能把它仅仅理解为 Subagent？</div>
+          <p>Subagent 解决的是<strong>一项任务如何拆分</strong>，常由父任务创建并回收；跨会话 Coordinator 解决的是<strong>一个人如何长期管理自己的一组 Agent</strong>。被管理的会话不必由 Coordinator 创建，也不一定服务于同一个项目。创建者、管理者和实际执行者可以不同；协调者关注的是完成目标，而不是拥有所有执行进程。</p>
+        </div>
+        <div class="diagram-box">
+          <div class="diagram-head"><span class="diagram-title">图 7：一个管理对话，三个已经存在的独立会话（合成场景）</span><div class="diagram-legend"><span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span>派活、纠偏和验收</span><span class="legend-item"><span class="legend-dot" style="background:var(--success)"></span>进度、完成与证据</span></div></div>
+          <div class="diagram-canvas">
+            <svg viewBox="0 0 840 292" style="width:100%;min-width:650px;height:auto;display:block;" role="img" aria-label="跨会话 Coordinator 管理三个原先独立存在的会话，按身份寻址、派活和检查成果，事件回流后反馈给用户">
+              <defs><marker id="xs-send" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="var(--accent)"></path></marker><marker id="xs-event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="var(--success)"></path></marker></defs>
+              <rect x="250" y="8" width="340" height="41" rx="7" fill="var(--bg-elevated)" stroke="var(--border-strong)"></rect>
+              <text x="420" y="25" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">用户：只盯一个管理对话</text><text x="420" y="40" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">随时追加目标、接收结论与必要的决策请求</text>
+              <path d="M400 49 L400 66" stroke="var(--accent)" fill="none" marker-end="url(#xs-send)"></path><path d="M440 66 L440 49" stroke="var(--success)" fill="none" marker-end="url(#xs-event)"></path>
+              <rect x="166" y="66" width="508" height="70" rx="9" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.6"></rect>
+              <text x="420" y="88" text-anchor="middle" fill="var(--accent)" font-size="15" font-weight="700">Dot / 跨会话 Coordinator</text><text x="420" y="108" text-anchor="middle" fill="var(--text)" font-size="12">会话发现 · 状态登记 · 独立派活 · 复核与返工</text><text x="420" y="124" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">任务、权限、环境和证据绑定；不依赖会话由自己创建</text>
+              <path d="M210 136 C210 158 118 158 118 183" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#xs-send)"></path><path d="M162 183 C162 160 235 160 235 136" fill="none" stroke="var(--success)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#xs-event)"></path>
+              <path d="M396 136 L396 183" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#xs-send)"></path><path d="M444 183 L444 136" fill="none" stroke="var(--success)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#xs-event)"></path>
+              <path d="M605 136 C605 158 682 158 682 183" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#xs-send)"></path><path d="M726 183 C726 158 630 158 630 136" fill="none" stroke="var(--success)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#xs-event)"></path>
+              <rect x="12" y="183" width="256" height="80" rx="7" fill="var(--bg-elevated)" stroke="var(--border-strong)"></rect><text x="140" y="204" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">会话 A · 开发</text><text x="140" y="223" text-anchor="middle" fill="var(--text-secondary)" font-size="11">用户先前创建 · 独立工作区</text><text x="140" y="242" text-anchor="middle" fill="var(--accent)" font-size="11" font-weight="600">收到测试失败的证据，修复</text>
+              <rect x="292" y="183" width="256" height="80" rx="7" fill="var(--bg-elevated)" stroke="var(--border-strong)"></rect><text x="420" y="204" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">会话 B · 验证</text><text x="420" y="223" text-anchor="middle" fill="var(--text-secondary)" font-size="11">之前已在运行 · 独立上下文</text><text x="420" y="242" text-anchor="middle" fill="var(--success)" font-size="11" font-weight="600">回传失败用例，修复后复测</text>
+              <rect x="572" y="183" width="256" height="80" rx="7" fill="var(--bg-elevated)" stroke="var(--border-strong)"></rect><text x="700" y="204" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">会话 C · 文档</text><text x="700" y="223" text-anchor="middle" fill="var(--text-secondary)" font-size="11">另一项独立工作 · 可持续迭代</text><text x="700" y="242" text-anchor="middle" fill="var(--success)" font-size="11" font-weight="600">产物完成，协调者独立复核</text>
+              <text x="420" y="286" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5">三者可各自继续；协调者跨会话传递必要信息、检查结果，而不是搬运全部历史。</text>
+            </svg>
+          </div>
+          <div class="diagram-caption">场景是合成示例：A、B、C 已经存在，而不是本次临时派生的子任务。仅当会话可寻址、对协调者开放相应能力并获授权时，才可以读取或继续该会话；否则应保留阻塞状态或安排合规接力。</div>
+        </div>
+        <h3>4.1 三种协作范围，不是同一个概念</h3>
+        <div class="table-wrap"><table><thead><tr><th>模式</th><th>工作由谁创建</th><th>管理范围与生命周期</th></tr></thead><tbody>
+              <tr><td><strong>任务内 Subagent</strong></td><td>父 Agent 动态拆分</td><td>围绕父任务并行执行、返回结果；通常由父任务协调。</td></tr>
+              <tr><td><strong>独立 Worker 会话</strong></td><td>协调器新建独立工作</td><td>会话有自身上下文与工作区；可以独立迭代，协调者追踪交付。</td></tr>
+              <tr><td><strong>跨会话 Coordinator</strong></td><td>用户、其他协调者或自身均可创建</td><td>经授权发现、管理可达的既有会话；跨工作追踪目标、反馈、验收与通知。</td></tr>
+        </tbody></table></div>
+        <h3>4.2 一个具体的跨会话反馈闭环（合成时间线）</h3>
+        <div class="table-wrap"><table><thead><tr><th>阶段</th><th>Coordinator 做什么</th><th>用户需要介入吗？</th></tr></thead><tbody>
+              <tr><td>初次接手</td><td>识别已有 A/B/C 的任务、状态和产物位置，记录验收条件与会话身份。</td><td>只确认目标与授权范围</td></tr>
+              <tr><td>B 测试失败</td><td>检查失败证据，将最小必要的复现步骤与预期结果发给 A。</td><td>普通返工不必切窗口</td></tr>
+              <tr><td>A 修复回报</td><td>核查变更和版本，通知 B 在对应版本复测；未通过则有界返工。</td><td>超预算、影响范围变化时决策</td></tr>
+              <tr><td>C 完成文档</td><td>独立检查交付内容和可打开性，记录尚未验证的部分。</td><td>只需最终审阅</td></tr>
+              <tr><td>新目标到达</td><td>登记另一项工作，依资源和依赖调度，不必等待所有旧会话完成。</td><td>从同一入口继续交互</td></tr>
+        </tbody></table></div>
+        <p>实现这种参考设计，至少需要能够列出可达会话、查询状态和证据、按会话身份投递后续消息、接收事件或定时复查、验证产物及暂停高风险操作。状态（运行、待确认、已报告、已验收、阻塞）与任务版本需要独立保存；<strong>信息发送成功、执行完成和交付验收是三个不同事实</strong>。会话间的消息不能替用户批准动作。</p>
+        <h3>4.3 谁也在做类似的事？</h3>
+        <p>跨会话并非 Dot 独有的新算法。<a href="https://code.claude.com/docs/en/cross-session-messaging" target="_blank" rel="noopener noreferrer">Claude Code 的跨会话通信</a>允许发现和联系其他可达会话，符合条件时可在空闲会话启动新轮次，并订阅同机空闲通知；<a href="https://docs.openclaw.ai/concepts/session-tool" target="_blank" rel="noopener noreferrer">OpenClaw 的会话工具</a>支持定位、读取和向授权会话派发消息；<a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/cli/orchestration.mdx" target="_blank" rel="noopener noreferrer">Orca 的编排能力</a>提供受管会话消息、任务与派发追踪。它们覆盖范围、权限和运行生命周期并不相同，不能推断都能接管任意外部 IDE 的已有会话。</p>
+        <p><strong>Dot 的产品价值在于组合：</strong>让 Coordinator 成为用户长期可交互的独立助手，通过一处入口持续关注多项任务、验收、反馈和主动汇报。竞争的关键不仅是每个 Worker 按 Token 算有多快，而是人要花多少注意力管理它们。可用任务数、人工介入次数、发现阻塞耗时和独立验收通过率，才是判断这种体验有没有真实改进的更直接指标。</p>
 
         <div class="diagram-box">
           <div class="diagram-head">
-            <span class="diagram-title">图 7：Dot 的“带团队”体验 —— 子任务、独立会话、跟进及条件接力</span>
+            <span class="diagram-title">图 7a：Dot 的“带团队”体验 —— 子任务、独立会话、跟进及条件接力</span>
             <div class="diagram-legend">
               <span class="legend-item"><span class="legend-dot" style="background:var(--accent);"></span>Dot 统筹与验收</span>
               <span class="legend-item"><span class="legend-dot" style="background:var(--success);"></span>新建/并行执行体</span>
@@ -1996,7 +2040,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
             </svg>
           </div>
           <div class="diagram-caption">
-            核心跃迁：Worker 可以是独立的 Agent、程序或外部任务。多个 Worker 自己并行跑还不够，要由 Coordinator 知道进度、收集结果、验收与返工。如果本地环境中断，可在用户授权且状态、代码及凭据可用时安排新任务接力，但不能保证自动迁移原会话或者无缝恢复。
+            核心跃迁：Worker 可以是独立的 Agent、程序或外部任务。多个 Worker 自己并行跑还不够，要由 Coordinator 知道进度、收集结果、验收与返工。跟进既有会话是独立于新建任务的重要能力，不应混为一谈。如果本地环境中断，可在用户授权且状态、代码及凭据可用时安排新任务接力，但不能保证自动迁移原会话或者无缝恢复。
           </div>
         </div>
 
@@ -2125,7 +2169,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 
       <!-- Section 7: 9-dim Comparison -->
       <section id="sec-compare">
-        <h2>7. 单槽示例 vs. 事件驱动协调：9 维对照</h2>
+        <h2>7. 单槽示例 vs. 事件驱动协调：10 维对照</h2>
 
         <div class="table-wrap">
           <table>
@@ -2141,6 +2185,11 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
                 <td><strong>主对话与执行关系</strong></td>
                 <td>交互入口等待当前执行槽返回</td>
                 <td>Coordinator 与 Worker 分离，登记任务后可处理其他输入</td>
+              </tr>
+              <tr>
+                <td><strong>跨独立会话管理</strong></td>
+                <td>人切换会话、查询进展并转述需求</td>
+                <td>协调者按授权发现和寻址已有会话，派活、检查证据、订阅或复查状态；持续跟进并汇报</td>
               </tr>
               <tr>
                 <td><strong>多任务并发能力</strong></td>
@@ -2348,6 +2397,9 @@ class CoordinatorHarness {
           <li><a href="https://developers.openai.com/training/walkthroughs/dots/work-and-codex" target="_blank" rel="noopener noreferrer">OpenAI Training: Hand off tasks to ChatGPT and Codex（多任务管理和验收）</a></li>
           <li><a href="https://openai.com/index/bringing-dots-to-more-people-in-chatgpt/" target="_blank" rel="noopener noreferrer">OpenAI: Bringing dots to more people in ChatGPT（持续协作）</a></li>
           <li><a href="https://help.openai.com/en/articles/20001529-dots-privacy-security-and-safety-faqs" target="_blank" rel="noopener noreferrer">OpenAI: Dots privacy, security, and safety FAQs（授权边界）</a></li>
+          <li><a href="https://code.claude.com/docs/en/cross-session-messaging" target="_blank" rel="noopener noreferrer">Anthropic: Claude Code cross-session messaging（跨会话发现、消息与通知）</a></li>
+          <li><a href="https://docs.openclaw.ai/concepts/session-tool" target="_blank" rel="noopener noreferrer">OpenClaw: Session tools（会话发现、历史、消息与权限）</a></li>
+          <li><a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/cli/orchestration.mdx" target="_blank" rel="noopener noreferrer">Orca: Orchestration CLI（受管会话编排和消息）</a></li>
           <li><a href="https://arxiv.org/abs/2210.03629" target="_blank" rel="noopener noreferrer">Yao et al.: ReAct（ICLR 2023）</a></li>
           <li><a href="https://docs.temporal.io/durable-execution" target="_blank" rel="noopener noreferrer">Temporal: Durable Execution（持久化任务状态）</a></li>
           <li><a href="https://docs.temporal.io/activity-definition" target="_blank" rel="noopener noreferrer">Temporal: Activity Definition（副作用及幂等）</a></li>
