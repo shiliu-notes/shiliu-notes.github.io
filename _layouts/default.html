@@ -6,6 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <title>{% if page.title %}{{ page.title | escape }} · {% endif %}{{ site.title }}</title>
 <meta name="description" content="{{ site.description }}">
+<link rel="icon" type="image/svg+xml" sizes="any" href="{{ '/favicon.svg' | relative_url }}?v=1">
 <style>
 *{box-sizing:border-box}
 body{margin:auto;padding:0 6vw;max-width:940px;background:#faf9f3;color:#182e29;font:17px/1.9 system-ui,sans-serif}
@@ -13,8 +14,8 @@ a{color:inherit;text-decoration:none}a:hover,article a{color:#126954;text-decora
 header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:20px}
 header,footer,.label,time{font:14px/1.6 ui-monospace,monospace;letter-spacing:.04em}
 header{padding:28px 0;border-bottom:1px solid #bcc8bc}
-.brand{font-weight:bold;letter-spacing:.12em}
-.brand:before{content:"✓";display:inline-block;background:#16654f;color:white;padding:3px 7px;margin-right:10px;border-radius:6px}
+.brand{display:inline-flex;align-items:center;gap:8px;font-weight:bold;letter-spacing:.03em;white-space:nowrap}
+.brand img{width:27px;height:27px;display:block;flex:none}
 main{padding:64px 0 80px}
 h1,h2{line-height:1.45;font-family:serif}
 h1{font-size:clamp(30px,5vw,46px);margin:12px 0 18px}
@@ -33,7 +34,7 @@ footer{border-top:1px solid #bcc8bc;padding:22px 0}
 </style>
 </head>
 <body>
-<header><a class="brand" href="/">EVAL NOTES</a><nav><a href="/">手记</a><a href="/about/">关于</a></nav></header>
+<header><a class="brand" href="/" aria-label="石榴手记首页"><img src="{{ '/favicon.svg' | relative_url }}?v=1" alt="" width="27" height="27"><span>{{ site.title }}</span></a><nav><a href="/">手记</a><a href="/about/">关于</a></nav></header>
 <main>{{ content }}</main>
 <footer>{{ site.title }}<a href="/">回到首页 ↑</a></footer>
 </body>
