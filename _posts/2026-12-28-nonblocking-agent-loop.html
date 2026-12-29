@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "为什么 Codex + Dot 可以不等前一个跑完就继续跑新任务？——非阻塞 Agent Loop 架构解析"
+title: "Codex + Dot 架构深度解析：从非阻塞执行到跨会话 Agent 协作"
 permalink: /notes/nonblocking-agent-loop/
 ---
 <style>
@@ -1030,7 +1030,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 <ul class="toc-list" id="tocList">
         <li><a href="#sec-intro" class="active">导语：核心直觉</a></li>
         <li><a href="#sec-simulator">交互对比模拟器</a></li>
-        <li><a href="#sec-why-serial">1. 为什么单槽 Agent 会串行</a></li>
+        <li><a href="#sec-why-serial">1. 单会话 Agent Loop 与阻塞</a></li>
         <li><a href="#sec-four-layers">2. 四层非阻塞机制拆解</a></li>
         <li><a href="#sec-causality">3. Codex 执行与 Dot 协调的分工</a></li>
         <li><a href="#sec-team">4. 跨会话 Coordinator：管理已有 Agent</a></li>
@@ -1044,7 +1044,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 </details>
 <div class="content">
       <div id="sec-intro">
-        <div class="callout" role="note" style="margin-bottom:18px"><strong>阅读说明：</strong>本文以公开资料和使用体验构造参考架构，不是 OpenAI 内部实现说明，也不是新的推理范式。四层是解释视角；图、时间轴、10 秒、8x 和风险数字均为合成示例而非实测。实际行为取决于版本、任务依赖、资源与授权。</div>
+        <div class="callout" role="note" style="margin-bottom:18px"><strong>阅读说明：</strong>本文以 Codex 的公开协议、工程文章和 Dot 的公开产品能力为依据，分析执行与协调的架构关系，并给出可复刻的参考设计；并非 OpenAI 全部源码或 Dot 内部实现解析。四层是解释框架；时间轴、10 秒、8x 和风险数字为合成示例，非实测。实际行为取决于版本、任务依赖、资源与授权。</div>
         <div class="eyebrow-row">
           <span class="tag tag-accent">OpenAI Codex Harness</span>
           <span class="tag">ChatGPT Dots</span>
@@ -1056,6 +1056,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
           假设你已经分别开了三个独立 Codex 会话：一个在开发，一个在跑测试，一个在整理文档。你想知道各自进展，给测试会话追加任务，并让开发会话修复验收发现的问题。传统做法是自己切窗口、读日志、搬上下文。OpenAI 的 <strong>Codex + Dot</strong> 带来的关键变化，是让一个长期交互的 <strong>Coordinator 管理多个独立会话</strong>，包括在可访问、支持和授权范围内跟进已有任务，而不必把所有工作重新拆成自己刚创建的 Subagent。<strong>非阻塞是支撑这种协作的运行时能力；跨会话管理才是用户感受到的产品变化。</strong>
         </p>
 
+        <p>本文沿着三条问题展开：<strong>单个 Agent 为什么会阻塞；Codex 的执行协议与运行机制如何解耦等待；Dot 如何把多个独立会话组织成持续协作。</strong> 最后用并发实验、风险设计和参考代码解释落地条件。</p>
         <div class="kpi-grid">
           <div class="kpi-card">
             <div class="kpi-value accent">4 层</div>
@@ -1294,7 +1295,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 
       <!-- Section 1 -->
       <section id="sec-why-serial">
-        <h2>1. 为什么一个单槽 Agent 会“一个一个干”？</h2>
+        <h2>1. 单会话 Agent Loop：阻塞从哪里来？</h2>
         <p>
           一种常见的简易 Agent 实现，是在单一请求的生命周期中顺序执行推理和工具。下面是刻意简化的反例，不代表所有 Agent。<a href="https://arxiv.org/abs/2210.03629" target="_blank" rel="noopener noreferrer">ReAct</a> 描述推理与行动的交替，不要求同步阻塞，也不排斥异步工具或多任务编排。
         </p>
@@ -1335,9 +1336,9 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 
       <!-- Section 2 -->
       <section id="sec-four-layers">
-        <h2>2. Codex + Dot 的四层非阻塞协作机制（参考架构）</h2>
+        <h2>2. 运行时与协调层：四个解耦点（参考架构）</h2>
         <p>
-          我们可以按四个层次理解这种体验：从 <strong>跨任务编排</strong> 到单轮引导、工具调度、长任务与等待的生命周期。它们是成熟技术可以组合出的参考设计，不表示 OpenAI 的内部实现一定恰好是这四层。
+          前面的单槽反例把用户输入、模型推理、工具等待和交付捆在一个生命周期里。要解开这些约束，分别看四个层次：<strong>L1 管任务与会话；L2 管单个会话内的执行轮次；L3 管一轮中的工具；L4 管跨时间等待和恢复。</strong> L1 是协调职责，L2、L3 是执行机制，L4 连接两者。四层是参考设计，不表示 OpenAI 的内部实现恰好有四层。
         </p>
 
         <div class="tab-bar" aria-label="四层快速跳转">
@@ -1734,9 +1735,9 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 
       <!-- Section 3: Causality & Ownership (Codex Base vs Dot Layer) -->
       <section id="sec-causality">
-        <h2>3. 归属与因果：Codex 的执行能力与 Dot 的持续协调</h2>
+        <h2>3. Codex 与 Dot 的架构边界：执行面和协调面</h2>
         <p>
-          读完四层机制，一个自然问题是：哪些是单次执行会话的能力，哪些是跨任务协作能力？Codex 的公开 App Server 支持 Thread、Turn、事件、审批和 Steer；Codex 也支持独立长任务。Dot 的 <a href="https://developers.openai.com/training/walkthroughs/dots/work-and-codex" target="_blank" rel="noopener noreferrer">官方任务示例</a>展示了在主对话中管理多个 ChatGPT / Codex 独立任务、复查结果和汇报验证情况。分层是职责视角，不是“所有 Codex 共用某个私有底座”或“只有 Dot 才拥有某个机制”的断言。
+          理解了四个解耦点，接下来要分清两个产品角色：Codex 是执行 Harness 的代表，Dot 是将持续任务与用户交互结合的协调入口。二者并非互斥：Codex 也具备多 Agent 编排能力，Dot 的特点是跨工作的持续责任。Codex 的公开 App Server 支持 Thread、Turn、事件、审批和 Steer；Codex 也支持独立长任务。Dot 的 <a href="https://developers.openai.com/training/walkthroughs/dots/work-and-codex" target="_blank" rel="noopener noreferrer">官方任务示例</a>展示了在主对话中管理多个 ChatGPT / Codex 独立任务、复查结果和汇报验证情况。分层是职责视角，不是“所有 Codex 共用某个私有底座”或“只有 Dot 才拥有某个机制”的断言。
         </p>
 
         <div class="diagram-box">
@@ -1851,7 +1852,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
           <div class="mini-box">
             <div class="mini-box-title">为什么执行会话之外还需要协调者？</div>
             <p>
-              Codex 本身已经支持长任务、多会话及并行等能力；Dot 的价值是以用户的一组持续目标为入口，替人组织多项工作，在可见、授权的范围内独立跟进与复核。主对话短期结束不等于所有 Worker 停止，也不意味着协调者必须永远运行。
+              真正需要额外协调层的场景，并不是缺少并行能力，而是用户管理的任务各自拥有独立生命周期。将会话的状态、目标、证据和授权关联到同一个管理入口，才能在某一任务未完成时继续接收新目标。持续责任不等于模型必须每秒运行：事件或定时回访可以驱动下一轮处理。
             </p>
           </div>
         </div>
@@ -1958,10 +1959,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
               <tr><td>新目标到达</td><td>登记另一项工作，依资源和依赖调度，不必等待所有旧会话完成。</td><td>从同一入口继续交互</td></tr>
         </tbody></table></div>
         <p>实现这种参考设计，至少需要能够列出可达会话、查询状态和证据、按会话身份投递后续消息、接收事件或定时复查、验证产物及暂停高风险操作。状态（运行、待确认、已报告、已验收、阻塞）与任务版本需要独立保存；<strong>信息发送成功、执行完成和交付验收是三个不同事实</strong>。会话间的消息不能替用户批准动作。</p>
-        <h3>4.3 谁也在做类似的事？</h3>
-        <p>跨会话并非 Dot 独有的新算法。<a href="https://code.claude.com/docs/en/cross-session-messaging" target="_blank" rel="noopener noreferrer">Claude Code 的跨会话通信</a>允许发现和联系其他可达会话，符合条件时可在空闲会话启动新轮次，并订阅同机空闲通知；<a href="https://docs.openclaw.ai/concepts/session-tool" target="_blank" rel="noopener noreferrer">OpenClaw 的会话工具</a>支持定位、读取和向授权会话派发消息；<a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/cli/orchestration.mdx" target="_blank" rel="noopener noreferrer">Orca 的编排能力</a>提供受管会话消息、任务与派发追踪。它们覆盖范围、权限和运行生命周期并不相同，不能推断都能接管任意外部 IDE 的已有会话。</p>
-        <p><strong>Dot 的产品价值在于组合：</strong>让 Coordinator 成为用户长期可交互的独立助手，通过一处入口持续关注多项任务、验收、反馈和主动汇报。竞争的关键不仅是每个 Worker 按 Token 算有多快，而是人要花多少注意力管理它们。可用任务数、人工介入次数、发现阻塞耗时和独立验收通过率，才是判断这种体验有没有真实改进的更直接指标。</p>
-
+        <h3>4.3 三种执行路径：新建、继续与条件接力</h3>
         <div class="diagram-box">
           <div class="diagram-head">
             <span class="diagram-title">图 7a：Dot 的“带团队”体验 —— 子任务、独立会话、跟进及条件接力</span>
@@ -2078,21 +2076,17 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
           </table>
         </div>
 
-        <div class="callout">
-          <div class="callout-title">延伸：从执行多个任务到对持续目标负责</div>
-          <p>
-            1）<strong>协作的扩展</strong>：一个 Coordinator 可以按目标动态派发多个执行者，并追踪错误、预算、依赖和验收；这不是无限扩大并发，不同任务仍可能共享资源。<br>
-            2）<strong>明确的权限边界</strong>：连接设备、读取资料、修改代码和对外发布分别受授权约束；派发任务不得扩大原许可，任务应携带必要而非全部上下文。<br>
-            3）<strong>持续回访</strong>：任务状态要能查询，终态需独立核对；失败应根据证据、次数和成本决定重试、返工或求助，而非保证每个本地任务都有统一实时完成推送。
-          </p>
-        </div>
+        <h3>4.4 行业对照：跨会话管理不是专属算法</h3>
+        <p>跨会话并非 Dot 独有的新算法。<a href="https://code.claude.com/docs/en/cross-session-messaging" target="_blank" rel="noopener noreferrer">Claude Code 的跨会话通信</a>允许发现和联系其他可达会话，符合条件时可在空闲会话启动新轮次，并订阅同机空闲通知；<a href="https://docs.openclaw.ai/concepts/session-tool" target="_blank" rel="noopener noreferrer">OpenClaw 的会话工具</a>支持定位、读取和向授权会话派发消息；<a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/cli/orchestration.mdx" target="_blank" rel="noopener noreferrer">Orca 的编排能力</a>提供受管会话消息、任务与派发追踪。它们覆盖范围、权限和运行生命周期并不相同，不能推断都能接管任意外部 IDE 的已有会话。</p>
+        <p><strong>Dot 的产品价值在于组合：</strong>让 Coordinator 成为用户长期可交互的独立助手，通过一处入口持续关注多项任务、验收、反馈和主动汇报。竞争的关键不仅是每个 Worker 按 Token 算有多快，而是人要花多少注意力管理它们。可用任务数、人工介入次数、发现阻塞耗时和独立验收通过率，才是判断这种体验有没有真实改进的更直接指标。</p>
+
       </section>
 
       <!-- Section 5: RwLock Interactive Toy -->
       <section id="sec-rwlock">
-        <h2>5. 动手实验：公平读写锁的并发门控如何调度？</h2>
+        <h2>5. 并发调度实验：共享资源如何避免冲突？</h2>
         <p>
-          这是一个理想等时的公平 FIFO 读写锁教学模型：<strong>同一受保护资源上连续的读可以并发，写独占</strong>。它不是 Codex 源码或跨任务的全局锁；真实权限、依赖、并发上限和任务隔离必须另外处理。点击下面 8 个工具槽位，在 <code>READ</code> 与 <code>WRITE</code> 间切换观察波次（Wave）。
+          跨会话派活并不意味着任意操作都能并发。两个 Worker 若使用同一资源，执行层仍需正确仲裁。下面是一个理想等时的公平 FIFO 读写锁教学模型：<strong>同一受保护资源上连续的读可以并发，写独占</strong>。它不是 Codex 源码或跨任务的全局锁；真实权限、依赖、并发上限和任务隔离必须另外处理。点击下面 8 个工具槽位，在 <code>READ</code> 与 <code>WRITE</code> 间切换观察波次（Wave）。
         </p>
 
         <div class="panel">
@@ -2153,7 +2147,7 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
             <div class="pillar-num">PILLAR 04</div>
             <h3>上下文预算与缓存管理</h3>
             <p>
-              高频并发会增加上下文和推理成本。参考设计可以保持任务状态增量更新、尽量复用缓存前缀，并在预算接近上限时压缩，限制长工具输出。实际收益取决于请求模式、模型及系统配置。
+              高频并发会增加 Token 与执行成本。<a href="https://openai.com/index/unrolling-the-codex-agent-loop/" target="_blank" rel="noopener noreferrer">Codex 公开工程文章</a>解释了精确前缀匹配的 Prompt Cache 和上下文压缩：正常轮次尽量追加新消息与工具结果，避免任意修改历史；压缩在窗口逼近上限时释放空间，但可能影响缓存命中与记忆保真。Coordinator 更应传递必要的任务摘要和证据，而不是复制所有会话历史。
             </p>
           </div>
 
@@ -2286,9 +2280,9 @@ html[data-theme="dark"] a:hover,html[data-theme="dark"] article a{color:#a5d7b4}
 
       <!-- Section 9: Reference Implementation Skeleton -->
       <section id="sec-code">
-        <h2>9. 如果你想自己实现：最小非阻塞 Agent Loop 骨架</h2>
+        <h2>9. 参考实现：从非阻塞 Loop 到会话控制面</h2>
         <p>
-          下面的 TypeScript 风格伪代码展示独立协调角色、队列、异步执行、检查点引导的结合方式。它是概念骨架，不是可运行框架或产品源码；事务、状态存储、授权、租约、幂等和工具生命周期仍需实际实现。实际完成事件须按任务 ID、需求版本、执行尝试去重并校验；Coordinator 根据证据决定验收、返工或等待人决策，旧回执中的外部副作用仍需对账。
+          下面的 TypeScript 风格伪代码先展示执行循环中的队列、异步派发与授权检查；它覆盖的是单任务与新 Worker 的机制，还不是完整的跨会话控制面。它是概念骨架，不是可运行框架或产品源码；事务、状态存储、授权、租约、幂等和工具生命周期仍需实际实现。实际完成事件须按任务 ID、需求版本、执行尝试去重并校验；Coordinator 根据证据决定验收、返工或等待人决策，旧回执中的外部副作用仍需对账。
         </p>
 
         <div class="code-block-wrap">
@@ -2384,6 +2378,12 @@ class CoordinatorHarness {
   }
 }</code></pre>
         </div>
+        <h3>从新建 Worker 到管理既有会话</h3>
+        <p>要复现第 4 节的体验，还需在执行循环之上接入会话注册与寻址、查询状态、向现有会话发送后续任务、接收或复查事件、验收证据等操作。每条命令都绑定目标会话身份、授权、任务版本与操作标识。在 Codex 的公开 <a href="https://developers.openai.com/blog/codex-as-a-platform" target="_blank" rel="noopener noreferrer">开放 Harness 平台</a>中，App Server 是适合持久会话、流式事件和审批交互的集成入口；具体控制范围取决于实际接口与连接。上面的参考循环没有实现这些能力，不能把新建 Worker 等同于跨会话控制。</p>
+        <div class="callout">
+          <div class="callout-title">结语：Agent 能力的扩展不只是更多并发</div>
+          <p>Codex 的执行机制让单个会话可以做长任务、接受纠偏并产生可观察的结果；Dot 所体现的协作产品形态，让一个用户可以通过统一入口持续组织多个可达会话。非阻塞解决等待，Coordinator 解决责任和注意力的分配，验收标准决定最终交付是否可信。衡量系统的价值，既要测成功率、时间与成本，也要测阻塞发现时间、人工介入次数和交付质量。</p>
+        </div>
       </section>
 
       <!-- References -->
@@ -2392,6 +2392,7 @@ class CoordinatorHarness {
         <ul>
           <li><a href="https://openai.com/index/unrolling-the-codex-agent-loop/" target="_blank" rel="noopener noreferrer">OpenAI: Unrolling the Codex agent loop (2026-01-23)</a></li>
           <li><a href="https://www.anthropic.com/research/building-effective-agents" target="_blank" rel="noopener noreferrer">Anthropic: Building effective agents (2024) — Orchestrator–Workers / Evaluator–Optimizer</a></li>
+          <li><a href="https://developers.openai.com/blog/codex-as-a-platform" target="_blank" rel="noopener noreferrer">OpenAI: Codex as a platform（开放 Harness 与集成边界）</a></li>
           <li><a href="https://developers.openai.com/codex/app-server" target="_blank" rel="noopener noreferrer">OpenAI: Codex App Server（Thread / Turn / Steer、事件与审批）</a></li>
           <li><a href="https://developers.openai.com/blog/mastering-codex-remote-for-engineering" target="_blank" rel="noopener noreferrer">OpenAI: Mastering remote engineering work from your phone（Queue 与 Steer）</a></li>
           <li><a href="https://developers.openai.com/training/walkthroughs/dots/work-and-codex" target="_blank" rel="noopener noreferrer">OpenAI Training: Hand off tasks to ChatGPT and Codex（多任务管理和验收）</a></li>
