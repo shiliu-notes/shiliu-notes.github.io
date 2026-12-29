@@ -1,5 +1,5 @@
 title: 石榴手记
-description: 我做模型评测。这里记下我怎么出题、怎么判分，以及模型在哪些地方容易出错。
+description: Agent 技术 · Harness · 评测 · 数据闭环
 permalink: /notes/:title/
 exclude: [README.md, LICENSE, style.scss, images, CNAME]
 
