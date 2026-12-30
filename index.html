@@ -58,6 +58,7 @@ layout: default
     <button type="button" data-topic="harness" aria-pressed="false">Harness 工程 <span class="topic-count"></span></button>
     <button type="button" data-topic="eval" aria-pressed="false">评测与数据闭环 <span class="topic-count"></span></button>
     <button type="button" data-topic="compute" aria-pressed="false">算力与推理 <span class="topic-count"></span></button>
+    <button type="button" data-topic="investing" aria-pressed="false">价值投资 <span class="topic-count"></span></button>
     <button type="button" data-topic="other" aria-pressed="false" hidden>未分类 <span class="topic-count"></span></button>
   </div>
   {% for post in site.posts %}
@@ -74,6 +75,7 @@ layout: default
     {% when 'agent', 'Agent 架构' %}{% assign topic_key = 'agent' %}{% assign topic_label = 'Agent 架构' %}
     {% when 'harness', 'Harness 工程' %}{% assign topic_key = 'harness' %}{% assign topic_label = 'Harness 工程' %}
     {% when 'eval', '评测与数据闭环' %}{% assign topic_key = 'eval' %}{% assign topic_label = '评测与数据闭环' %}
+    {% when 'investing', '价值投资' %}{% assign topic_key = 'investing' %}{% assign topic_label = '价值投资' %}
     {% when 'compute', '算力与推理' %}{% assign topic_key = 'compute' %}{% assign topic_label = '算力与推理' %}
     {% else %}{% assign topic_key = 'other' %}{% assign topic_label = '未分类' %}
   {% endcase %}
