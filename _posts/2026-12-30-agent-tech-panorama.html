@@ -1,0 +1,368 @@
+---
+layout: post
+report: true
+title: "Agent 技术全景深度解析（2026–2027）：从架构底座、原生训练到生产评测闭环"
+permalink: /notes/agent-tech-panorama/
+---
+<style>
+.agent-report .content h4,
+.agent-report .content ul,
+.agent-report .content ol {max-width:var(--measure);margin-left:auto;margin-right:auto}
+.agent-report .content h4 {font:700 18px/1.5 var(--font-serif);margin:28px auto 10px}
+.agent-report .fig-plate .diagram-canvas {padding:0;background:#fff}
+.agent-report .fig-plate .diagram-head::after {content:none}
+.agent-report .fig-zoom {display:block;width:100%;padding:0;border:0;background:transparent;cursor:zoom-in}
+.agent-report .fig-zoom img {display:block;width:100%;height:auto}
+.agent-report .fig-zoom:focus-visible {outline:2px solid var(--accent);outline-offset:-3px}
+.agent-report .closing {max-width:var(--measure);margin:36px auto 0;padding:18px 20px;border-left:3px solid var(--accent);background:var(--bg-subtle)}
+.agent-report .closing p {margin:0;max-width:none}
+.fig-lightbox {position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(20,16,14,.88);cursor:zoom-out}
+.fig-lightbox[hidden] {display:none}
+.fig-lightbox img {max-width:96vw;max-height:92vh;border-radius:8px;background:#fff}
+@media print {.fig-lightbox,.agent-report .diagram-legend {display:none!important}}
+</style>
+<div class="agent-report">
+<details class="report-toc"><summary>文章目录 · 3 个板块</summary>
+<ul class="toc-list" id="tocList">
+  <li><a href="#sec-intro" class="active">导语：全栈认知框架</a></li>
+  <li><a href="#sec-1">第一板块：架构底座与工程方案</a></li>
+  <li><a href="#sec-1-1">1.1 Brain / Hands / Session</a></li>
+  <li><a href="#sec-1-2">1.2 四大核心技术模块</a></li>
+  <li><a href="#sec-1-3">1.3 主流工程方案选型</a></li>
+  <li><a href="#sec-2">第二板块：原生 Agentic Model 训练</a></li>
+  <li><a href="#sec-2-1">2.1 三阶段炼成全链路</a></li>
+  <li><a href="#sec-2-2">2.2 Prompt 堆叠 vs 原生训练</a></li>
+  <li><a href="#sec-3">第三板块：生产评测闭环</a></li>
+  <li><a href="#sec-3-1">3.1 Trace vs Outcome</a></li>
+  <li><a href="#sec-3-2">3.2 沙箱基准与去泡沫</a></li>
+  <li><a href="#sec-3-3">3.3 双层裁判与黄金校准</a></li>
+  <li><a href="#sec-3-4">3.4 pass^k × CPST 上线门禁</a></li>
+  <li><a href="#sec-close">结语</a></li>
+</ul>
+</details>
+<div class="content">
+  <div id="sec-intro">
+    <div class="callout" role="note">
+      <strong>阅读说明：</strong>本文把工程架构、原生模型训练与生产评测三条线一次打通。配图为 5 张 2× 高清中文原理图。关于 Harness 运行时与评测闭环，可继续阅读<a href="/notes/codex-harness/">Codex Harness 的五个工程问题</a>；关于非阻塞执行与跨会话协作，可参阅<a href="/notes/nonblocking-agent-loop/">上一篇架构手记</a>。
+    </div>
+    <div class="eyebrow-row">
+      <span class="tag tag-accent">架构底座</span>
+      <span class="tag">原生训练</span>
+      <span class="tag">生产评测</span>
+      <span class="tag">2026–2027</span>
+    </div>
+    <p class="lead">如果你想在 15 分钟内建立一套<strong>经得起 2026–2027 生产实战考验的 Agent 全栈认知框架</strong>，最核心的一句话结论是：</p>
+    <p><strong>今天真正跑得进生产环境的 Agent，早已不是“写段长 Prompt 套壳调 API”，而是「厚模型（把规划、试错与工具直觉训进权重）× 薄编排 × 硬底座（沙箱、权限、状态与同源评测）」三股力量咬合而成的自动化系统。</strong></p>
+    <p>这篇全景指南把<strong>工程架构、原生模型训练、生产评测体系</strong>三大板块彻底打通：既用直白类比讲清底层第一性原理，也把 2026–2027 主流框架选型、多轮 RL 避坑红线、Trace vs Outcome 裁判闭环和 <code>pass^k</code> × CPST 上线门禁一次盘透。</p>
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-value accent">厚模型</div>
+        <div class="kpi-label">规划、试错与工具直觉训进权重</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-value">薄编排</div>
+        <div class="kpi-label">外层 Loop 越写越薄，少靠 Prompt 硬掰</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-value success">硬底座</div>
+        <div class="kpi-label">沙箱、权限、状态与同源评测</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-value">5 张图</div>
+        <div class="kpi-label">架构、编排、训练、裁判与上线门禁</div>
+      </div>
+    </div>
+  </div>
+
+  <section id="sec-1">
+    <h2>第一板块：核心技术点、分层架构与 2026–2027 主流工程方案</h2>
+
+    <h3 id="sec-1-1">1.1 第一性原理：Agent = Model（大脑）+ Harness（操作系统）</h3>
+    <p>2026 年工程界最大的共识，是把 <strong>Agent（运行中的任务实体）</strong> 和 <strong>Harness（包在模型外面的运行时操作系统）</strong> 彻底拆开，形成 <strong>Brain / Hands / Session 三层解耦</strong>（代表架构如 Anthropic Managed Agents、OpenAI Agents API/Codex Harness）：</p>
+    <ul>
+      <li><strong>Brain（大脑）</strong>：模型 + 推理循环，只负责<strong>提议动作（Propose）</strong>；</li>
+      <li><strong>Hands（手脚）</strong>：短暂可销毁的隔离沙箱、文件系统与工具执行器；</li>
+      <li><strong>Session（会话状态）</strong>：独立于模型上下文窗口之外的<strong>持久化事件日志（Event Log）与 Checkpoint</strong>，保证任务跑几小时甚至跨天、机器重启也能断点续跑。</li>
+    </ul>
+    <div class="callout">
+      <div class="callout-title">核心铁律</div>
+      <p><strong>模型负责柔性的规划与探索，Harness 用确定性代码死守系统不变量</strong>——步数与 Token 预算熔断、Tool Schema 校验（报错回传 <code>[SCHEMA_ERROR]</code> 让模型自修复而非直接崩掉）、幂等键、死循环（Doom Loop）检测，以及异步打断（Steer / Cancel）。</p>
+    </div>
+    <figure class="diagram-box fig-plate">
+      <div class="diagram-head">
+        <span class="diagram-title">图 1 · 现代 Agent「大脑 — 手脚 — 会话」三层解耦与 Harness 全景架构</span>
+        <span class="diagram-legend">点击放大</span>
+      </div>
+      <div class="diagram-canvas">
+        <button class="fig-zoom" type="button" aria-label="放大查看图 1">
+          <img src="{{ '/assets/notes/agent-tech-panorama/fig1-brain-hands-session.png' | relative_url }}" alt="图 1 · 现代 Agent「大脑 — 手脚 — 会话」三层解耦与 Harness 全景架构" width="2800" height="1600" loading="eager" decoding="async">
+        </button>
+      </div>
+      <figcaption class="diagram-caption">核心第一性原理：模型负责柔性的规划与探索（Propose），Harness 用确定性代码死守系统不变量（Enforce）。</figcaption>
+    </figure>
+
+    <h3 id="sec-1-2">1.2 四大核心技术模块深度拆解</h3>
+    <h4>一、工具生态：从“全量塞 MCP”进化到“MCP + Skills + 渐进式披露”</h4>
+    <ul>
+      <li><strong>早期痛点</strong>：直接挂载几十个 MCP Server、把上百个工具 Schema 全塞进 System Prompt，每轮狂烧 Token、拉低选工具准确率，还会频繁打穿前缀缓存。</li>
+      <li><strong>2026 主流范式</strong>：
+        <ul>
+          <li><strong>MCP（Model Context Protocol）</strong> 负责“标准化的外部连接与鉴权协议”；</li>
+          <li><strong>Skills（如 <code>SKILL.md</code> + 配套脚本）</strong> 负责“领域 SOP、工作流规范与按需脚本”（2026 下半年在头部 Coding Harness 中 Skills 采纳率已反超纯 MCP）；</li>
+          <li><strong>Progressive Disclosure（渐进式披露）</strong>：初始只放极轻量的目录索引，模型需要哪块能力再动态加载对应 Skill/工具定义；工程底座上，<code>ripgrep + glob + bash</code> 这类通用强原语依然是不可替代的兜底工具。</li>
+        </ul>
+      </li>
+    </ul>
+
+    <h4>二、沙箱与安全权限边界：MicroVM 隔离 + 凭证不出宿主机 + 污点追踪</h4>
+    <ul>
+      <li><strong>隔离底座升级</strong>：传统 Docker 容器共享宿主机内核，跑不可信代码存在逃逸风险。2026 年生产标准全面转向 <strong>MicroVM 硬件级内核隔离（Firecracker / KVM）</strong>——代表方案包括 <strong>E2B</strong>（Firecracker，支持文件系统 + 内存完整 Pause/Resume，闲置零成本挂起）、<strong>Modal Sandboxes</strong>（gVisor / KVM 可选，主打万级并发与 GPU/RL Rollout）以及 <strong>Daytona</strong>（偏持久化开发工作区）。</li>
+      <li><strong>纵深四道安全防线</strong>（对抗间接提示词注入 Indirect Prompt Injection 与混淆代理人 Confused Deputy，绝不能只靠 System Prompt 叮嘱）：
+        <ol>
+          <li><strong>能力分级</strong>：严格区分只读探查、本地写入、外部不可逆副作用（发消息/删库/付款）；</li>
+          <li><strong>凭证隔离</strong>：API Key / Cookie 留在宿主机代理层动态注入，<strong>绝不暴露进模型上下文或沙箱环境变量</strong>；</li>
+          <li><strong>污点追踪（Taint Tracking）</strong>：一旦会话读取了外部不可信网页/邮件/PR，自动标记污点并收紧后续外发与高危写权限；</li>
+          <li><strong>HITL 审批闸口</strong>：高危动作强制挂起 Checkpoint，等待人类确认后再恢复执行。</li>
+        </ol>
+      </li>
+    </ul>
+
+    <h4>三、上下文工程与短长期记忆：Prefix Cache 是成本生命线，压缩 ≠ 记忆</h4>
+    <ul>
+      <li><strong>Prompt Caching（严格前缀匹配）</strong>：多轮 Agent Loop 的输入 Token 呈累积增长，<strong>静态前缀一字不改 + 新内容只做尾部追加</strong>是保住 KV Cache 命中率、压低 TTFT 和费用的核心纪律；任何中途改动前置 Prompt 的行为都会直接打穿缓存。</li>
+      <li><strong>三层生命周期治理</strong>：
+        <ol>
+          <li><strong>Tool Clearing（旧结果清理）</strong>：先把历史里庞大的文件全文、日志输出替换为轻量化占位符；</li>
+          <li><strong>锚点 Compaction（主动压缩）</strong>：实战已转向<strong>在 40%–50% 窗口水位就提前落盘摘要并压缩</strong>（而非等到 90% 上下文腐烂/注意力稀释），同时权衡压缩重置前缀导致的单次 Cache Miss 与后续 20 轮的 Token 节省；</li>
+          <li><strong>外部持久化记忆（文件系统 / 数据库）</strong>：<strong>压缩是有损换空间，磁盘/数据库才是无损记忆</strong>。精确路径、报错行号、架构决策必须落盘（如 <code>HANDOFF.md</code> 或结构化 Memory Store），跨会话按需召回。</li>
+        </ol>
+      </li>
+    </ul>
+
+    <h4>四、多 Agent 编排范式：别为了多 Agent 而多 Agent</h4>
+    <div class="table-wrap" tabindex="0">
+      <table>
+        <thead>
+          <tr><th>编排范式</th><th>核心机制</th><th>最大收益</th><th>主要代价 / 陷阱</th><th>适用场景</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Single Agent + 强 Harness</strong></td><td>单循环 + 渐进式工具 + Compaction</td><td>上下文最连贯、Prefix Cache 命中率最高、无传话失真</td><td>单窗口过载后注意力衰减</td><td><strong>80% 任务的默认起点</strong>（先跑通再拆分）</td></tr>
+          <tr><td><strong>Subagent（父子派生）</strong></td><td>父 Agent 发起封闭子任务，只收精炼结果</td><td>隔离大体积搜索脏活，不污染主线</td><td>子任务彼此盲区、难以中途人机交互</td><td>并行代码检索、多源调研、独立单元测试</td></tr>
+          <tr><td><strong>Handoff（接力移交）</strong></td><td>序列化结构化上下文，控制权交给专才 Agent</td><td>上下文按领域分区，降低单模型指令冲突</td><td>移交摘要丢细节、跨 Agent 重算 Prefill 延迟</td><td>客服分流、研发→安全审计→合规多角色流水线</td></tr>
+          <tr><td><strong>Coordinator / Control Plane</strong></td><td>元 Agent 跨多个独立活会话盘点状态、派活、验收</td><td>支持长周期并行、人类随时切入任意窗口接管</td><td>状态观测难、人机抢焦点、跨会话权限穿透风险高</td><td>多仓库并行研发、7×24 常驻运维（如 OpenAI Dots+Codex、Herdr/Paseo）</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <figure class="diagram-box fig-plate">
+      <div class="diagram-head">
+        <span class="diagram-title">图 2 · 多 Agent 四大编排范式全景对照（上下文流向 × 人类介入点）</span>
+        <span class="diagram-legend">点击放大</span>
+      </div>
+      <div class="diagram-canvas">
+        <button class="fig-zoom" type="button" aria-label="放大查看图 2">
+          <img src="{{ '/assets/notes/agent-tech-panorama/fig2-multi-agent-orchestration.png' | relative_url }}" alt="图 2 · 多 Agent 四大编排范式全景对照（上下文流向 × 人类介入点）" width="2800" height="1640" loading="lazy" decoding="async">
+        </button>
+      </div>
+      <figcaption class="diagram-caption">架构选型铁律：本质是「上下文隔离度」与「协调损耗」的权衡，80% 任务应从 Single Agent + 强 Harness 起步。</figcaption>
+    </figure>
+
+    <h3 id="sec-1-3">1.3 2026–2027 主流工程方案选型对照表</h3>
+    <div class="table-wrap" tabindex="0">
+      <table>
+        <thead>
+          <tr><th>方案路线</th><th>谁掌控 Agent Loop</th><th>核心优势</th><th>主要取舍 / 代价</th><th>最适合的团队</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>自研轻量 Harness（Python/TS）</strong></td><td>自己 100% 显式控制</td><td>零黑盒、极致控管 Prompt Cache 与 Compaction、易深度定制</td><td>Checkpoint、重试、可观测追踪需自建</td><td>头部 Coding Agent / 核心业务自研团队</td></tr>
+          <tr><td><strong>LangGraph</strong></td><td>显式状态图（StateGraph）</td><td>复杂分支/循环审批流强、原生 Postgres Checkpoint 与 HITL 挂起恢复、模型中立</td><td>简单线性工具循环有样板代码负担</td><td>企业级复杂审批流、强状态机业务系统</td></tr>
+          <tr><td><strong>OpenAI Agents SDK / API</strong></td><td>SDK 自带 Runner / API 托管 Codex Harness</td><td>轻量易上手（Agent + Handoff + Guardrail）；API 版直接托管长程循环与沙箱</td><td>深度绑定 OpenAI 生态，底层 Loop 定制受限</td><td>追求快速上线、押注 OpenAI 全家桶的团队</td></tr>
+          <tr><td><strong>Claude Agent SDK</strong></td><td>Harness-first 工具运行时</td><td>深度打磨文件/Shell 长程循环、Prompt Caching、Hooks 与 Skills 原生体验极佳</td><td>偏重 Claude 工具规范与商业条款约束</td><td>长程编程、研究型与强文件操作 Agent</td></tr>
+          <tr><td><strong>托管沙箱底座（E2B / Modal / Daytona）</strong></td><td>只提供 Hands（不绑 Loop）</td><td>硬件级 MicroVM 隔离、秒级冷启动、快照/挂起省成本</td><td>需自建外层编排与 Git/PR 工作流</td><td>需要安全执行任意代码的生产级 Agent 平台</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="sec-2">
+    <h2>第二板块：Agent 模型训练侧——原生 Agentic Model 是怎么“炼”出来的？</h2>
+    <p>把普通聊天大模型变成能连续执行几十步命令、改代码、查资料的原生 Agent，靠长 Prompt 远远不够。工业界（DeepSeek、Qwen、Kimi、GLM 等）已收敛出清晰的三阶段配方：</p>
+
+    <h3 id="sec-2-1">2.1 三阶段炼成全链路</h3>
+    <ol>
+      <li><strong>Agentic Mid-training（中训练：打下“行动直觉”地基）</strong>
+        <ul>
+          <li>在主预训练结束后的学习率退火期，大幅拉高<strong>真实长程交互语料</strong>配比（整仓代码库、Git Commit 演化链、终端交互日志、API/Tool Schema 文档、长链条排障记录），并把上下文窗口拉长到 128K–1M。</li>
+          <li>Pre-training 让模型“读过书”，Mid-training 让模型“见过真实世界怎么一步步干活”。若此阶段底子薄，后训练再怎么硬掰，模型在多约束任务下也容易顾此失彼。</li>
+        </ul>
+      </li>
+      <li><strong>多轮轨迹合成数据 + Agentic SFT（冷启动：教会顺风局套路）</strong>
+        <ul>
+          <li>流水线：真实/合成任务 → 封装进<strong>可自动验证的隔离沙箱</strong> → 强 Teacher 跑多轮 Rollout → 仅保留<strong>验证通过 + 长度可控</strong>的高质量轨迹 → 做 SFT 冷启动。</li>
+          <li><strong>2026 两条反直觉一线经验</strong>：① <strong>质量与多样性远胜数量</strong>——开源实证显示，用真实终端环境验证的仅约 <strong>800 条</strong>高质量长轨迹对 <code>Qwen3.5-35B-A3B</code> 做 SFT，就把 SWE-bench Verified 拉升 <strong>+10.0pp</strong>、Terminal-Bench 2 拉升 <strong>+14.2pp</strong>；② <strong>Teacher 兼容性 &gt; 绝对高分</strong>——同组对比中，高分跨家族硬蒸馏 Kimi K3 反让该学生模型掉点，而分布更契合的 DeepSeek V4 Flash 却大幅涨点。</li>
+          <li>SFT 的天花板在于本质仍是行为克隆，遇陌生报错易死循环——逆风局翻盘必须靠 RL。</li>
+        </ul>
+      </li>
+      <li><strong>多轮交互式 Agentic RL（在试错中长出“逆风翻盘韧性”）</strong>
+        <ul>
+          <li><strong>铁律一 · Observation Token Masking</strong>：绝不能对沙箱/工具返回的 Observation Token 算策略梯度，必须用 Loss Mask 屏蔽（否则模型会去背诵甚至伪造工具输出）。前沿进展如 <code>VeilGRPO</code>（<code>arXiv:2612.05497</code>）在策略更新时随机 Mask 历史观测，让模型在 Runtime 压缩历史后依然稳健决策。</li>
+          <li><strong>铁律二 · 破解多轮信用分配痛点</strong>：标准 GRPO 把终局成败算出的同一个组内优势一刀切广播到整条 30 轮轨迹的每个 Token，极易误伤正确步或强化错误步。2026 三大破局思路：<strong>局部状态回滚重采样</strong>（<code>FocalRL</code>，<code>arXiv:2612.37570</code>）、<strong>难题全败组零梯度破冰 + 梯度前剥离 Hint</strong>（<code>PATH-GRPO</code>，<code>arXiv:2612.32529</code>，ICLR 2027）、<strong>无 Critic 步级归因</strong>（<code>GAGPO</code> / <code>RICA</code>）。</li>
+          <li><strong>铁律三 · 沙箱异步 Rollout 击穿 P99 尾延迟墙</strong>：训练栈全面转向 <strong>verl、SkyRL、AReaL、rLLM</strong> 全异步解耦（<code>AReaL</code> 相比同步 RL 最高提速 <strong>2.77×</strong>）。决定吞吐的是最慢轨迹的 P99 尾延迟——2026 年 12 月 Google Cloud <code>Agent Substrate + env-rl</code> 绕过常规 K8s Pod 调度，单集群做到 <strong>28 秒拉起 100 万并发沙箱</strong>。</li>
+          <li><strong>铁律四 · Reward 双向防漏与防 Hack 四件套</strong>：既要防<strong>假阳性 Reward Hacking</strong>（模型改测试文件、Hook 命令、联网抄答案），也要防<strong>假阴性误杀</strong>（2026.12 <code>RSI-Audit</code> 审计 40 个长程 SWE RL 环境发现 <strong>5.8%</strong> 的 fail-to-pass 单测本身不公平）。工业界标配四件套：① <strong>独立 Verifier 容器 + 断网隔离</strong>（只抽 Diff 送入干净容器打分）；② <strong>训前红蓝对抗审计</strong>（AI21 <code>ADR</code> / 开源 <code>Gauntlet</code> 提前堵漏，省 60× 无效算力）；③ <strong>可验证规则为主 + 二值原子 Rubric 兜底</strong>；④ <strong>系统异常（OOM/超时/5xx）严格 Loss Mask，严禁静默标 0 分</strong>（否则逼出模型“防御性偷懒”）。</li>
+        </ul>
+      </li>
+    </ol>
+
+    <h3 id="sec-2-2">2.2 本质差距：Prompt 堆出来的 Agent vs 原生 Agentic Model</h3>
+    <div class="table-wrap" tabindex="0">
+      <table>
+        <thead>
+          <tr><th>对比维度</th><th>提示词 / 工程编排堆出来的 Agent</th><th>原生端到端训出来的 Agentic Model</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>能力来源</strong></td><td>外挂复杂 Workflow、SOP 规则树、几十页 Prompt 与重试脚本“押着走”</td><td>经 Mid-training + 轨迹 SFT + 多轮沙箱 RL，把规划、试错、工具直觉<strong>内化进权重</strong></td></tr>
+          <tr><td><strong>逆风局 / 报错恢复</strong></td><td>遇未预设报错极易死循环或摆烂，靠工程师狂打 <code>if-else</code> 补丁</td><td>在 RL 沙箱踩过海量坑，具备“读错误栈 → 定位根因 → 换参重试 → 自验”闭环韧性</td></tr>
+          <tr><td><strong>工具调用与效率</strong></td><td>易冗余调用、参数漂移、长文忘约束，Token 浪费严重</td><td>知道何时调工具、何时并行、何时停手收尾，更少步数更高成功率</td></tr>
+          <tr><td><strong>上限与维护成本</strong></td><td>上手快但开放场景易膨胀成“屎山”，边际收益递减</td><td>遵循 Bitter Lesson：基座与 RL 环境每升一代，通用上限整体抬升，外层代码越写越薄</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <figure class="diagram-box fig-plate">
+      <div class="diagram-head">
+        <span class="diagram-title">图 3 · 原生 Agentic Model 三阶段炼成流水线与「逆风局」分叉对照</span>
+        <span class="diagram-legend">点击放大</span>
+      </div>
+      <div class="diagram-canvas">
+        <button class="fig-zoom" type="button" aria-label="放大查看图 3">
+          <img src="{{ '/assets/notes/agent-tech-panorama/fig3-agentic-model-training.png' | relative_url }}" alt="图 3 · 原生 Agentic Model 三阶段炼成流水线与「逆风局」分叉对照" width="2800" height="1680" loading="lazy" decoding="async">
+        </button>
+      </div>
+      <figcaption class="diagram-caption">终局共识：厚模型（规划/试错内化进权重）+ 薄编排 + 硬底座（沙箱隔离/权限审批/持久化）。</figcaption>
+    </figure>
+  </section>
+
+  <section id="sec-3">
+    <h2>第三板块：Agent 评测体系——怎么做才不自欺欺人？</h2>
+
+    <h3 id="sec-3-1">3.1 底层认知转换：Trace vs Outcome</h3>
+    <p>传统单轮评测只看 <code>输入 x → 输出 y</code>（嘴上说得漂不漂亮）；而生产级 Agent 会真实改变外部世界，必须严格解耦：</p>
+    <ul>
+      <li><strong>Transcript / Trace（轨迹）</strong>：Agent 干活的全过程（推理、Tool Call、入参、报错重试、耗时与 Token）；</li>
+      <li><strong>Outcome（终态）</strong>：任务结束后外部环境里真实发生了什么（数据库有没有生成合法订单？有没有重复扣款？）。</li>
+    </ul>
+
+    <h3 id="sec-3-2">3.2 2026 主流可执行沙箱基准全景与“去泡沫”提醒</h3>
+    <div class="table-wrap" tabindex="0">
+      <table>
+        <thead>
+          <tr><th>基准名称</th><th>考察场景</th><th>评测环境与判分方式</th><th>2026 关键局限与选型提醒</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>SWE-bench Pro</strong></td><td>复杂多文件代码仓修复（1,865 题，含 18 个商业仓）</td><td>容器内真实代码仓，跑隐藏单测</td><td>2026.02 停报 Verified 后，OpenAI 7 月估算 Pro 约 <strong>30% 任务存测试脚本过严或描述缺陷</strong>，勿迷信绝对分。</td></tr>
+          <tr><td><strong>Terminal-Bench 4.1</strong></td><td>真实命令行运维、编译、排障与脚本工程</td><td>每题独立 Docker 沙箱，脚本验终态</td><td><strong>高度依赖 Harness</strong>：同代模型换外壳可翻数十个百分点，看榜认准固定 Harness 复现结果。</td></tr>
+          <tr><td><strong>tau2-bench</strong></td><td>多轮客服工具调用与政策遵循（航司/零售/电信/银行）</td><td>模拟 DB/API + LLM 模拟用户；验 DB 终态 + <code>pass^k</code></td><td>模拟用户与真实长尾有差距，但“DB 终态 + 多次稳定性”方法论是行业标杆。</td></tr>
+          <tr><td><strong>OSWorld-Verified / 2.0</strong></td><td>跨应用桌面与浏览器 GUI 操作</td><td>真实 Ubuntu/Win/Mac 虚拟机，脚本验结果</td><td>Verified 与 2.0/2.1 等协议分支<strong>不可横向混比</strong>；GUI 定位精度强主导得分。</td></tr>
+          <tr><td><strong>Realtime-Bench 1.5</strong></td><td>实时流式交互（Skydive / FlashCUA）</td><td>动态视频流实时任务，测 <code>Pass@1</code>、<code>Pass^3</code> 与单步秒数</td><td>样本偏小（15 任务×3 轮），但精准暴露“回合制来不及” vs “流式抢跑误点（Stale Click）”。</td></tr>
+          <tr><td><strong>AA-Briefcase (rubric)</strong></td><td>专业知识工作长文档交付</td><td>专家 Rubric + LLM Judge 打分</td><td>开放任务无唯一真值，强依赖裁判校准。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <div class="callout-title">去泡沫铁律</div>
+      <p>公开榜单只用于<strong>基模初筛</strong>；决定上线与否，必须<strong>锁定同一套 Harness，用脱敏的真实业务轨迹切片跑离线回归</strong>。</p>
+    </div>
+
+    <h3 id="sec-3-3">3.3 双层裁判与黄金校准闭环：能用代码判的，绝不交给 LLM</h3>
+    <p>2026 年 11 月一项基于 <code>tau2-bench</code> 2,160 条轨迹的实证研究（<a href="https://arxiv.org/abs/2611.14581" target="_blank" rel="noopener noreferrer">arXiv:2611.14581</a>）揭示了残酷真相：LLM Judge 自身重复一致率高达 <strong>98.1%</strong>，但与真实数据库终态判分的一致率仅 <strong>56.2%</strong>；面对 13 条发生意外数据库写操作的样本（人工判 11 条违规），规则化的写边界校验器精准拦截，大模型裁判却放过了大半！</p>
+    <p>生产级评测因此收敛为 <strong>「确定性代码校验器前置 + 冻结开源 Judge + 人工黄金校准闭环」</strong>：</p>
+    <ol>
+      <li><strong>第一层（确定性代码断言 · 100% 全量前置短路）</strong>：校验工具白名单与 JSON Schema、高危写边界、DB 终态与幂等性、步数与成本红线；精准剥离 Infra 故障（OOM/502/超时）防冤枉模型，对“过程越权但文案蒙对”的假阳性直接一票否决。</li>
+      <li><strong>第二层（冻结开源 Judge + 原子化 0/1/2 Rubric）</strong>：锁死开源裁判权重 SHA 与 <code>temperature=0</code>，消除闭源滚动 API 静默漂移；强绑定原始 Tool Call / Observation，强制<strong>先引用轨迹 <code>step_id</code> 证据再打分</strong>，防位置/长度/自我偏置与 Reward Hacking（METR 与 RLVR Format Drift 研究证实不同裁判口径分歧可让测出的作弊率在 <strong>0.20–0.77</strong> 剧烈波动）。</li>
+      <li><strong>裁判治理与线上回流</strong>：共建<strong>人工黄金校准集（Golden Set）</strong>，每次改动卡死核心维度 <strong>Cohen's Kappa</strong> 与高危失败 <strong>Recall</strong>，执行 <strong>Dual-Run 双跑对齐</strong>；依托 OpenTelemetry GenAI 规范记录全量 Trace，线上跑“100% 代码检查 + 轻量分类器/抽样 Judge + 高危人工复核”，将真翻车样本自动沉淀回离线沙箱回归集，迈向 <strong>Runtime 与 Eval 同源底座</strong>。</li>
+    </ol>
+    <figure class="diagram-box fig-plate">
+      <div class="diagram-head">
+        <span class="diagram-title">图 4 · Trace vs Outcome 解耦与生产级「双层裁判 + 黄金校准」闭环</span>
+        <span class="diagram-legend">点击放大</span>
+      </div>
+      <div class="diagram-canvas">
+        <button class="fig-zoom" type="button" aria-label="放大查看图 4">
+          <img src="{{ '/assets/notes/agent-tech-panorama/fig4-eval-trace-outcome.png' | relative_url }}" alt="图 4 · Trace vs Outcome 解耦与生产级「双层裁判 + 黄金校准」闭环" width="2800" height="1560" loading="lazy" decoding="async">
+        </button>
+      </div>
+      <figcaption class="diagram-caption">实证警示（arXiv:2611.14581）：LLM Judge 自一致率 98.1%，但与真实 DB 终态一致率仅 56.2%——能用代码判的，绝不交给 LLM。</figcaption>
+    </figure>
+
+    <h3 id="sec-3-4">3.4 生产发布的三维门禁：<code>pass@k</code> vs <code>pass^k</code> 与 CPST 经济账</h3>
+    <ul>
+      <li><strong><code>pass@k</code>（能力上限）</strong>：跑 <em>k</em> 次<strong>至少成功 1 次</strong>的概率，随 <em>k</em> 增大上升，适合“生成多个代码补丁、挑过单测的那个”等可试错场景。</li>
+      <li><strong><code>pass^k</code>（生产稳定性）</strong>：跑 <em>k</em> 次<strong>全部成功</strong>的概率，随 <em>k</em> 增大断崖衰减——单次成功率 75%，连续 3 次全成功仅 <strong>42.2%</strong>；单次 85%，连续 5 次全成功也跌破一半（<strong>44.4%</strong>）。高频生产工作流必须死卡 <code>pass^k</code>。</li>
+      <li><strong>CPST（单次成功成本）</strong>：<code>CPST = 评测集总推理与工具调用成本 ÷ 完全成功且无高危违规的任务数</code>。它把失败重试和过度思考的沉没成本全部摊进每次成功交付里，彻底防住“单价便宜却因反复重试导致总账反超旗舰”的倒挂陷阱。最终上线看的是 <strong>「质量（<code>pass^k</code> + 零高危）× P95 延迟 × CPST」三维帕累托最优</strong>。</li>
+    </ul>
+    <figure class="diagram-box fig-plate">
+      <div class="diagram-head">
+        <span class="diagram-title">图 5 · pass@k vs pass^k 稳定性剪刀差 &amp; 生产三维帕累托选型象限</span>
+        <span class="diagram-legend">点击放大</span>
+      </div>
+      <div class="diagram-canvas">
+        <button class="fig-zoom" type="button" aria-label="放大查看图 5">
+          <img src="{{ '/assets/notes/agent-tech-panorama/fig5-passk-cpst-pareto.png' | relative_url }}" alt="图 5 · pass@k vs pass^k 稳定性剪刀差与生产三维帕累托选型象限" width="2800" height="1280" loading="lazy" decoding="async">
+        </button>
+      </div>
+      <figcaption class="diagram-caption">左图对比能力上限与生产稳定性；右图把 pass^3、P95 与 CPST 放进同一上线门禁。</figcaption>
+    </figure>
+  </section>
+
+  <section id="sec-close">
+    <h2>结语</h2>
+    <div class="closing">
+      <p><strong>2026–2027 Agent 全栈认知一句话收口</strong>：用 <strong>Brain / Hands / Session 三层解耦 + MicroVM + Prefix Cache</strong> 打稳工程底座，借 <strong>Mid-training + 精选轨迹 SFT + 异步隔离沙箱 RL</strong> 炼出逆风翻盘的原生 Agentic Model，最后靠 <strong>双层裁判 + <code>pass^k</code> × CPST + 同源回流闭环</strong> 守住上线质量底线——这三块拼图合在一起，才是生产级 Agent 的完整真相。</p>
+    </div>
+  </section>
+</div>
+</div>
+<div id="figLightbox" class="fig-lightbox" hidden>
+  <img id="figLightboxImg" alt="放大预览">
+</div>
+<script>
+(() => {
+  const printBtn = document.getElementById("printBtn");
+  if (printBtn) printBtn.addEventListener("click", () => window.print());
+
+  const lightbox = document.getElementById("figLightbox");
+  const lightboxImg = document.getElementById("figLightboxImg");
+  function closeLightbox() {
+    lightbox.hidden = true;
+    lightboxImg.removeAttribute("src");
+  }
+  document.querySelectorAll(".fig-zoom").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const img = btn.querySelector("img");
+      if (!img) return;
+      lightboxImg.src = img.currentSrc || img.src;
+      lightboxImg.alt = img.alt || "放大预览";
+      lightbox.hidden = false;
+    });
+  });
+  lightbox.addEventListener("click", closeLightbox);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !lightbox.hidden) closeLightbox();
+  });
+
+  const tocLinks = [...document.querySelectorAll("#tocList a")];
+  const sections = tocLinks
+    .map((link) => document.querySelector(link.getAttribute("href")))
+    .filter(Boolean);
+  function syncToc() {
+    const y = window.scrollY + 96;
+    let current = sections[0];
+    sections.forEach((section) => {
+      if (section.offsetTop <= y) current = section;
+    });
+    tocLinks.forEach((link) => {
+      link.classList.toggle("active", current && link.getAttribute("href") === "#" + current.id);
+    });
+  }
+  window.addEventListener("scroll", syncToc, { passive: true });
+  syncToc();
+})();
+</script>
