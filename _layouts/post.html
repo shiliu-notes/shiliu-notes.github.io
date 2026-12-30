@@ -9,5 +9,61 @@ layout: default
     <h1>{{ page.title | escape }}</h1>
   </div>
   {{ content }}
+  <style>
+    #article-comments {max-width:var(--measure);margin:48px auto 0;padding-top:24px;border-top:1px solid var(--border)}
+    #article-comments h2 {font-size:22px;margin:0 0 12px}
+    #article-comments .comments-note {color:var(--text-secondary);font-size:14px;margin:0 0 18px}
+    #article-comments .giscus {min-width:0;width:100%}
+    @media print {#article-comments {display:none !important}}
+  </style>
+  <section id="article-comments" aria-labelledby="article-comments-heading">
+    <h2 id="article-comments-heading">文章评论</h2>
+    <p class="comments-note">使用 GitHub 登录后参与讨论或点赞。评论公开显示 GitHub 用户名。若评论区未加载，可前往 <a href="https://github.com/shiliu-notes/shiliu-notes.github.io/discussions" rel="noreferrer">GitHub Discussions</a>。</p>
+    <div class="giscus"></div>
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const comments = document.getElementById('article-comments');
+        const mount = comments.querySelector('.giscus');
+        const theme = () => root.dataset.theme === 'dark' ? 'dark_dimmed' : 'light';
+        const script = document.createElement('script');
+        script.src = 'https://giscus.app/client.js';
+        script.crossOrigin = 'anonymous';
+        script.async = true;
+        const config = {
+          repo: 'shiliu-notes/shiliu-notes.github.io',
+          'repo-id': 'R_kgDOWk-MPQ',
+          category: 'Article Comments',
+          'category-id': 'DIC_kwDOWk-MPc4DOwWq',
+          mapping: 'pathname',
+          strict: '1',
+          'reactions-enabled': '1',
+          'emit-metadata': '0',
+          'input-position': 'bottom',
+          theme: theme(),
+          lang: 'zh-CN',
+          loading: 'lazy'
+        };
+        Object.entries(config).forEach(([key, value]) => script.setAttribute('data-' + key, value));
+        let frame;
+        function syncTheme() {
+          script.setAttribute('data-theme', theme());
+          const next = mount.querySelector('iframe.giscus-frame');
+          if (next !== frame) {
+            if (frame) frame.removeEventListener('load', syncTheme);
+            frame = next;
+            if (frame) frame.addEventListener('load', syncTheme);
+          }
+          if (frame && frame.contentWindow) {
+            frame.contentWindow.postMessage({giscus: {setConfig: {theme: theme()}}}, 'https://giscus.app');
+          }
+        }
+        new MutationObserver(syncTheme).observe(root, {attributes: true, attributeFilter: ['data-theme']});
+        new MutationObserver(syncTheme).observe(mount, {childList: true, subtree: true});
+        script.addEventListener('load', syncTheme);
+        comments.appendChild(script);
+      })();
+    </script>
+  </section>
   <a class="back" href="/#notes">← 全部手记</a>
 </article>
