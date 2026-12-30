@@ -1,9 +1,13 @@
 ---
 layout: default
 ---
-<article>
-<time datetime="{{ page.date | date: '%F' }}">{{ page.date | date: '%Y.%m.%d' }}</time>
-<h1>{{ page.title | escape }}</h1>
-{{ content }}
-<a href="/">← 全部手记</a>
+<article{% if page.report %} class="wide"{% endif %}>
+  <div class="mast">
+    <div class="meta"><a href="/#notes">全部手记</a> / <time datetime="{{ page.date | date: '%F' }}">{{ page.date | date: '%Y.%m.%d' }}</time>
+      {% if page.report %}<button id="printBtn" type="button">打印 / 存为 PDF</button>{% endif %}
+    </div>
+    <h1>{{ page.title | escape }}</h1>
+  </div>
+  {{ content }}
+  <a class="back" href="/#notes">← 全部手记</a>
 </article>
