@@ -27,19 +27,99 @@ layout: default
     <g transform="translate(132 105) rotate(12)">
       <path d="M-12-57l-9-19 15 6 6-14 8 15 13-6-9 18" fill="currentColor"/>
       <circle r="60" stroke="currentColor" stroke-width="7" fill="var(--bg)"/>
-      <use href="#cluster"/><use href="#cluster" transform="rotate(45)"/><use href="#cluster" transform="rotate(90)"/><use href="#cluster" transform="rotate(135)"/>
-      <use href="#cluster" transform="rotate(180)"/><use href="#cluster" transform="rotate(225)"/><use href="#cluster" transform="rotate(270)"/><use href="#cluster" transform="rotate(315)"/>
+      <use href="#cluster"/><use href="#cluster" transform="rotate(45)"/><use href="#cluster" transform="rotate(90)"/><use href="#cluster" transform="rotate(135)"/><use href="#cluster" transform="rotate(180)"/><use href="#cluster" transform="rotate(225)"/><use href="#cluster" transform="rotate(270)"/><use href="#cluster" transform="rotate(315)"/>
     </g>
     <use href="#seed" transform="translate(201 144) rotate(60)"/><use href="#seed" transform="translate(233 152) rotate(100)"/>
   </svg>
 </section>
 <section id="notes" aria-labelledby="list-title">
-  <h2 id="list-title">全部手记 <small>{{ site.posts | size }} 篇</small></h2>
+  <style>
+    #topic-filters {display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}
+    #topic-filters button {display:inline-flex;align-items:center;gap:7px;white-space:nowrap;min-height:42px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-elevated);color:var(--text-secondary);font:600 14px/1.35 var(--font-sans);cursor:pointer}
+    #topic-filters button:hover {border-color:var(--accent-border);color:var(--accent)}
+    #topic-filters button[aria-pressed="true"] {border-color:var(--accent-border);background:var(--accent-soft);color:var(--accent)}
+    #topic-filters .topic-count {font:12px/1 var(--font-mono);color:inherit}
+    #notes .row-meta {display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+    #notes .row-topic {font:12px/1.35 var(--font-sans);color:var(--text-secondary)}
+    #notes .row-topic::before {content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;vertical-align:2px;background:var(--accent)}
+    #topic-empty {padding:16px;color:var(--text-muted);border:1px dashed var(--border);border-radius:var(--radius-md)}
+    #topic-filters[hidden],#topic-filters button[hidden],#notes .row[hidden],#topic-empty[hidden] {display:none!important}
+    @media(max-width:740px) {
+      #topic-filters {gap:6px;margin-bottom:16px}
+      #topic-filters button {font-size:13px;padding:7px 10px;min-height:42px}
+      #notes .row-meta {flex-direction:row;align-items:center;flex-wrap:wrap;gap:5px 10px}
+    }
+    @media print {#topic-filters,#topic-empty {display:none!important} #notes .row[hidden] {display:grid!important}}
+  </style>
+  <h2 id="list-title">全部手记 <small id="topic-result" role="status" aria-live="polite" aria-atomic="true">{{ site.posts | size }} 篇</small></h2>
+  <div id="topic-filters" role="group" aria-label="按文章分类筛选" hidden>
+    <button type="button" data-topic="all" aria-pressed="true">全部 <span class="topic-count"></span></button>
+    <button type="button" data-topic="agent" aria-pressed="false">Agent 架构 <span class="topic-count"></span></button>
+    <button type="button" data-topic="harness" aria-pressed="false">Harness 工程 <span class="topic-count"></span></button>
+    <button type="button" data-topic="eval" aria-pressed="false">评测与数据闭环 <span class="topic-count"></span></button>
+    <button type="button" data-topic="compute" aria-pressed="false">算力与推理 <span class="topic-count"></span></button>
+    <button type="button" data-topic="other" aria-pressed="false" hidden>未分类 <span class="topic-count"></span></button>
+  </div>
   {% for post in site.posts %}
-  <a class="row" href="{{ post.url }}">
-    <time datetime="{{ post.date | date: '%F' }}">{{ post.date | date: '%Y.%m.%d' }}</time>
+  {% assign topic = post.topic | default: '' | strip %}
+  {% if topic == '' %}
+    {% case post.url %}
+      {% when '/notes/nonblocking-agent-loop/', '/notes/grokbot-vs-codex-dots/', '/notes/agent-tech-panorama/' %}{% assign topic = 'agent' %}
+      {% when '/notes/codex-harness/' %}{% assign topic = 'harness' %}
+      {% when '/notes/first-note/' %}{% assign topic = 'eval' %}
+      {% when '/notes/gpu-encyclopedia-2026/' %}{% assign topic = 'compute' %}
+    {% endcase %}
+  {% endif %}
+  {% case topic %}
+    {% when 'agent', 'Agent 架构' %}{% assign topic_key = 'agent' %}{% assign topic_label = 'Agent 架构' %}
+    {% when 'harness', 'Harness 工程' %}{% assign topic_key = 'harness' %}{% assign topic_label = 'Harness 工程' %}
+    {% when 'eval', '评测与数据闭环' %}{% assign topic_key = 'eval' %}{% assign topic_label = '评测与数据闭环' %}
+    {% when 'compute', '算力与推理' %}{% assign topic_key = 'compute' %}{% assign topic_label = '算力与推理' %}
+    {% else %}{% assign topic_key = 'other' %}{% assign topic_label = '未分类' %}
+  {% endcase %}
+  <a class="row" data-topic="{{ topic_key }}" href="{{ post.url }}">
+    <div class="row-meta">
+      <time datetime="{{ post.date | date: '%F' }}">{{ post.date | date: '%Y.%m.%d' }}</time>
+      <small class="row-topic">{{ topic_label }}</small>
+    </div>
     <strong>{{ post.title | escape }}</strong>
     <span aria-hidden="true">→</span>
   </a>
   {% endfor %}
+  <p id="topic-empty" hidden>这个分类还没有文章，欢迎浏览其他分类。</p>
+  <script>
+    (() => {
+      const notes = document.getElementById('notes');
+      const filters = notes.querySelector('#topic-filters');
+      const buttons = Array.from(filters.querySelectorAll('button[data-topic]'));
+      const rows = Array.from(notes.querySelectorAll('a.row[data-topic]'));
+      const status = notes.querySelector('#topic-result');
+      const empty = notes.querySelector('#topic-empty');
+      const counts = new Map(buttons.map(button => [button.dataset.topic, 0]));
+      rows.forEach(row => {
+        const topic = counts.has(row.dataset.topic) && row.dataset.topic !== 'all' ? row.dataset.topic : 'other';
+        row.dataset.topic = topic;
+        counts.set(topic, counts.get(topic) + 1);
+      });
+      counts.set('all', rows.length);
+      buttons.forEach(button => {
+        const count = counts.get(button.dataset.topic);
+        button.querySelector('.topic-count').textContent = String(count);
+        if (button.dataset.topic === 'other') button.hidden = count === 0;
+      });
+      function select(topic) {
+        let shown = 0;
+        rows.forEach(row => {
+          row.hidden = topic !== 'all' && row.dataset.topic !== topic;
+          if (!row.hidden) shown++;
+        });
+        buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.topic === topic)));
+        status.textContent = topic === 'all' ? shown + ' 篇' : shown + ' / ' + rows.length + ' 篇';
+        empty.hidden = shown !== 0;
+      }
+      buttons.forEach(button => button.addEventListener('click', () => select(button.dataset.topic)));
+      select('all');
+      filters.hidden = false;
+    })();
+  </script>
 </section>
