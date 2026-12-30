@@ -1,0 +1,295 @@
+---
+layout: post
+title: "Codex Harness 的五个工程问题：从上下文复用到评测闭环"
+permalink: /notes/codex-harness/
+---
+<style>
+article{max-width:100%;overflow-wrap:anywhere}article .toc{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:15px;border-block:1px solid #bcc8bc;padding:16px 0;margin:26px 0}article h2,article h3{line-height:1.45}h2{border-top:3px solid #176a63;margin:70px 0 20px;padding-top:22px;font-size:29px}h3{margin-top:36px}a{color:#096960;text-underline-offset:4px}nav a,.ref{text-decoration:none}.ref{font-size:.81em;font-weight:700;vertical-align:super}a:hover,:target{background:#ffdfa9}blockquote{margin:24px 0;background:#f6eddd;padding:2px 22px;border-left:4px solid #b75125}figure{margin:28px 0;display:grid;gap:6px;counter-reset:step}figure div{background:#e1eee9;padding:14px 18px;display:grid;gap:8px;align-items:center;grid-template-columns:1fr 1.65fr 1.25fr;font-size:15px}figure b{color:#09645c}figure span{color:#43595d}.flow{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}.flow div{background:#123b42;color:white;display:flex;flex-direction:column;align-items:start}.flow b{color:#8be1c7}.flow b:before{counter-increment:step;content:"0" counter(step) " / "}.flow span{color:#c4dcda}code{font: .88em/1.65 Menlo,monospace;background:#e5ebe7;padding:2px 4px}pre{background:#102e36;color:#e1f5ec;padding:20px;overflow:auto;border-radius:6px}pre code{background:none;white-space:pre-wrap;overflow-wrap:anywhere;padding:0}table{border-collapse:collapse;font-size:15px;width:100%;min-width:520px}th,td{padding:12px;text-align:left;border-bottom:1px solid #becfca;vertical-align:top}th{background:#d9e6e1}tr:nth-child(even){background:white}.scroll{overflow:auto}li{margin:8px 0}ol{padding-left:25px}
+@media(max-width:700px){figure div{grid-template-columns:1fr;gap:2px}.flow{grid-template-columns:1fr}h2{font-size:24px}body{font-size:16px}}@media print{figure,tr,blockquote{break-inside:avoid}.scroll{overflow:visible}table{min-width:0}*{print-color-adjust:exact}}
+</style>
+
+
+
+<p>一份报告在测试时合计为 42，交付时却变成了 41。Trace 里明明有一次绿色的校验结果，为什么系统还会交错文件？沿着这个合成故障走一遍，会发现 Harness 最重要的一项工作，是让每条证据都能指向它实际检查过的对象。</p>
+<div class="toc"><a href="#ch0">01　上下文与传输</a><a href="#ch1">02　客户端协议</a><a href="#ch2">03　沙箱与恢复</a><a href="#ch3">04　可观察性</a><a href="#ch4">05　评测闭环</a><a href="#ch6">06　证据索引</a><a href="#ch7">附录　回放源码</a></div><blockquote>
+<p>阅读标记　<strong>实现</strong>指固定提交中的代码或官方文章描述的当时做法。<strong>接口</strong>指文档规定的公开能力，适用范围按产品区分。<strong>设计</strong>指本文给出的工程方案。所有案例数字、标识符和故障均为合成，引用的官方历史结果单独注明。本文关注状态、执行与评测。关于非阻塞执行和跨会话协作，可参阅<a href="/notes/nonblocking-agent-loop/">上一篇手记</a>。</p>
+</blockquote>
+<figure class="map"><div><b>模型请求</b><strong>input · response ID</strong><span>哪段上下文可以复用？</span></div><div><b>客户端</b><strong>Thread · Turn · Item</strong><span>谁批准了哪次操作？</span></div><div><b>执行现场</b><strong>session · snapshot</strong><span>断线后文件还在吗？</span></div><div><b>质量证据</b><strong>trace · artifact digest</strong><span>测到的是交付版本吗？</span></div><div><b>回归决策</b><strong>case · suite · revision</strong><span>修改能否安全合入？</span></div></figure>
+<p>图 1　从上往下排查时，记录每层自己的标识。一个 thread ID 可以关联多次模型请求和多个文件版本，单凭它无法回答最后两个问题。</p>
+<h2 id="ch0">01　长对话如何避免重复工作</h2>
+<p><strong>实现时间线</strong>　<a class="ref" href="#ref1">[1]</a> 2026 年 1 月 23 日的 Codex 工程文章明确说，当时为无状态请求和 ZDR 兼容没有使用 <code>previous_response_id</code>。4 月 22 日的 <a class="ref" href="#ref2">[2]</a> 描述了 Responses WebSocket 上的连接内续接。<a class="ref" href="#ref3">[3]</a> 的 Rust 客户端已有条件判断。三个证据分别回答历史做法、服务能力、特定代码路径，无法据此推定所有部署的传输选择。</p>
+<h3>追加、复用、续接各省了什么</h3>
+<figure class="flow"><div><b>构造上下文</b><strong>A B C → A B C D</strong><span>尽量保留前缀</span></div><div><b>Prompt Cache</b><strong>A B C 可匹配</strong><span>少算已缓存的输入</span></div><div><b>WebSocket</b><strong>r1 + D</strong><span>少传、少重复处理</span></div></figure>
+<p><strong>实现</strong>　<a class="ref" href="#ref1">[1]</a><a class="ref" href="#ref4">[4]</a> 常规步骤把助手输出和工具结果追加到历史。权限变化可以追加 developer 消息，工作目录变化可以追加新的环境说明。保留历史顺序有助于复用，也让模型看到更新发生的先后。真正的权限还要由执行端实施。历史管理包含截断，压缩会替换窗口，因此 append-only 只描述常规构造策略。</p>
+<p><strong>接口</strong>　<a class="ref" href="#ref5">[5]</a> Prompt Cache 复用开头完全相同的 token 前缀。把稳定规则放在开头的 developer 输入，保持工具定义与次序稳定，把本次时间戳放到末尾。假设两次输入为 <code>A B C D</code> 和 <code>A X C D</code>，可共享的上限只有 A，后面相同的 C D 不能跳过 X 接着算。还要有可查找的匹配边界和可用缓存条目。不同模型的断点规则有差异，避免把一个固定步长当成通用公式。</p>
+<p><strong>实现</strong>　<a class="ref" href="#ref3">[3]</a> <code>get_incremental_items</code> 比较请求属性，再逐项检查“上次 input ＋ 上次响应新增 items”是否为本次 input 的前缀。比较忽略内部元数据，允许空后缀。<code>prepare_websocket_request</code> 还要求能取到上次响应及非空 ID。这里比较的是结构化条目，服务端 Prompt Cache 比较的是模型输入前缀。两个判断可能得出不同结果。</p>
+<figure class="flow"><div><b>上次请求</b><strong>input = [A,B]</strong><span>输出工具调用 C</span></div><div><b>本次逻辑输入</b><strong>[A,B,C,D]</strong><span>D 为工具结果</span></div><div><b>检查通过</b><strong>previous_response_id = r1</strong><span>只发送新增 D</span></div></figure>
+<p><strong>接口示意</strong>　<a class="ref" href="#ref2">[2]</a><a class="ref" href="#ref6">[6]</a> 以下是后续帧的字段节选。假设 r1 已产生 call_7，省略模型与其他公共配置。响应 ID 标识续接点，call ID 负责配对工具结果。</p>
+<pre><code class="language-json">{"type":"response.create","previous_response_id":"r1","input":[{"type":"function_call_output","call_id":"call_7","output":"total=42"}]}
+</code></pre>
+<p>连接内存可以复用先前响应、输入输出和已渲染的 token。若断线且 ID 未命中，<code>store=true</code> 在持久状态可用时可能恢复，<code>store=false</code> 没有这条后路，会遇到 <code>previous_response_not_found</code>。此时用本地保留的有效窗口重新建链，省略旧 ID。重发已有工具结果前要核对执行记录，避免再次执行产生副作用的命令。若没有足够的本地状态，就无法保证无损恢复。</p>
+<h3>压缩怎样改变下一步</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>路径</th>
+<th>后续输入</th>
+<th>要检查什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>服务端自动压缩 <a class="ref" href="#ref6">[6]</a><a class="ref" href="#ref7">[7]</a></td>
+<td>配置 context_management 与 compact_threshold，继续用最新响应 ID 加新条目</td>
+<td>流中可能出现加密 compaction 条目，关注压缩前后的约束保持率</td>
+</tr>
+<tr>
+<td>显式 /responses/compact <a class="ref" href="#ref6">[6]</a><a class="ref" href="#ref7">[7]</a></td>
+<td>通过 HTTP 获取缩短的窗口，完整保留返回 output，省略旧 ID 或设为 null 后重新建链</td>
+<td>新前缀可能改变命中情况，不要自行剪掉不透明条目</td>
+</tr>
+<tr>
+<td>Codex 本地历史组装 <a class="ref" href="#ref8">[8]</a></td>
+<td>准备初始上下文，推进窗口编号，组装替换历史和上下文快照</td>
+<td>Rust 内部状态与 API 返回格式不能互换</td>
+</tr>
+</tbody>
+</table></div>
+<p>压缩条目承载后续推理需要的状态，不能用来审计原文或还原磁盘。<strong>设计</strong>　把禁止写入的路径、待完成事项和已验证的文件摘要作为外部检查项。在压缩前后用同一组探针验证，例如要求再次定位证据文件并复算 42，另用权限检查阻止越界写入。</p>
+<p><strong>测量方案</strong>　固定模型、工具和合成对话，交叉改变前缀稳定性与全量／增量传输。逐请求记录实际发送字节、<code>usage.input_tokens_details.cached_tokens</code>、输入 token、首个输出耗时、端到端耗时及回退原因。按冷启动、热连接、压缩后首轮分组，报告样本量和 p50、p95。若十次请求各增加 1 KiB，全量输入累计 55 KiB，理想增量为 10 KiB，忽略帧头与公共字段。这是字节算例。官方 <a class="ref" href="#ref2">[2]</a> 提及的最高约 40% 来自特定早期工作流，涉及多项优化，不能推算为你的延迟或费用降幅。</p>
+<h2 id="ch1">02　独立客户端如何判断任务真的完成了</h2>
+<p><strong>接口</strong>　<a class="ref" href="#ref9">[9]</a><a class="ref" href="#ref10">[10]</a> App Server 给 UI 或评测驱动器提供双向协议。Thread 持有会话历史，Turn 表示一次输入触发的工作，Item 表示消息、命令、文件操作等单元。一个 Turn 可以包含多次模型请求。以 stdio 为例，每行一个 JSON 对象，沿用 JSON-RPC 请求、响应和通知形状，省略 jsonrpc 版本头。</p>
+<figure class="map"><div><b>客户端 → 服务端</b><strong>initialize → 等响应 → initialized</strong><span>协商能力</span></div><div><b>客户端 → 服务端</b><strong>thread/start 或 thread/resume</strong><span>保存 threadId</span></div><div><b>客户端 → 服务端</b><strong>turn/start</strong><span>保存 turnId</span></div><div><b>服务端 → 客户端</b><strong>item/started · delta</strong><span>增量展示</span></div><div><b>服务端 ⇄ 客户端</b><strong>requestApproval → 同 id 答复</strong><span>等待决定</span></div><div><b>服务端 → 客户端</b><strong>item/completed → turn/completed</strong><span>核对终态</span></div></figure>
+<p>图 2　审批是可能插入的分支。图示顺序用于说明角色，具体事件顺序取决于操作和协议版本。App Server 这条链路和上一节的 Responses 连接可以独立断开。</p>
+<p><strong>独立接入</strong>　用与运行时相同版本的 CLI 执行 <code>codex app-server generate-json-schema --out ./schemas</code>，再由客户端启动 <code>codex app-server</code>。以下是合成客户端写入序列，实际使用要按图等待对应返回，并替换示意 ID。</p>
+<pre><code class="language-jsonl">{"id":1,"method":"initialize","params":{"clientInfo":{"name":"audit_ui","version":"0.1.0"}}}
+{"method":"initialized","params":{}}
+{"id":2,"method":"thread/start","params":{}}
+{"id":3,"method":"turn/start","params":{"threadId":"th_demo","input":[{"type":"text","text":"核对报告，只读。"}]}}
+</code></pre>
+<p><strong>实现特例</strong>　<a class="ref" href="#ref11">[11]</a> 固定提交中的实验性 humanCommand 要求客户端声明 <code>experimentalApi</code> 和 <code>requiredHumanApproval</code>。服务端发送 <code>item/commandExecution/requestApproval</code>，带有独立的 approvalId。若 RPC 请求 id 为 91，拒绝答复示意为 <code>{"id":91,"result":{"decision":"decline"}}</code>。这个分支只允许 accept、decline、cancel，没有合格连接时拒绝。不要把该特例的选项套给所有审批。</p>
+<p><strong>设计</strong>　将请求响应按 RPC id 配对，把界面条目按 (threadId, turnId, itemId) 更新。delta 只做临时显示，收到完整条目后覆盖。重连时重新读取线程并核对仍待处理的请求，避免把旧授权自动套到新命令。只在匹配的 turn/completed 且状态成功后启动产物验证。若只看到 item/completed、连接关闭或其他线程的终态，保持未确认。这样即使界面已显示“完成”，测试器也不会提前放行。</p>
+<h2 id="ch2">03　进程断了，哪些状态还能恢复</h2>
+<p><strong>接口对照</strong>　Harness 负责组织模型调用、路由工具、等待审批和处理结果。执行环境负责命令和文件。部署时要分别确认谁运行控制逻辑、谁提供算力，以及谁保留工作区。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>控制与执行</th>
+<th>恢复边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>本地 Codex <a class="ref" href="#ref12">[12]</a></td>
+<td>CLI 等客户端在本机受策略约束地执行命令。文件可写范围与网络权限分别配置</td>
+<td>读取会话后核对当前目录和文件。审批决定能否尝试操作，沙箱实施实际权限</td>
+</tr>
+<tr>
+<td>Agents API 托管 Harness ＋ 自托管执行 <a class="ref" href="#ref13">[13]</a></td>
+<td>应用创建会话，自有环境内的 codex exec-server 用受限环境密钥主动向外建立 WebSocket，接收命令并返回结果</td>
+<td>每个会话有独立环境 ID 与 executor。重连沿用返回的 remote_url。主 API 密钥留在环境外，生命周期与清理由部署方明确</td>
+</tr>
+<tr>
+<td>Agents SDK Sandbox Agents <a class="ref" href="#ref14">[14]</a></td>
+<td>应用运行 Runner，可选择本地、容器或托管 provider</td>
+<td>提供运行状态、沙箱重连和快照等不同接口，取决于 provider 能力</td>
+</tr>
+<tr>
+<td>历史 Codex Cloud <a class="ref" href="#ref15">[15]</a></td>
+<td>文档已标 Legacy。复用缓存容器时可运行 maintenance 脚本更新依赖</td>
+<td>环境预热缓存可以失效，不能凭它认定某次工作已保存</td>
+</tr>
+</tbody>
+</table></div>
+<p>图 3　下面是 SDK 公开的三种恢复材料 <a class="ref" href="#ref14">[14]</a>。它们也适合用来设计自己的检查点，但不能据此推断 Codex 桌面端采用同一存储格式。</p>
+<figure class="map"><div><b>RunState</b><strong>模型条目、工具、审批、执行位置</strong><span>恢复工作流</span></div><div><b>Session state</b><strong>provider 会话信息</strong><span>尝试重连现有环境</span></div><div><b>Snapshot</b><strong>保存的工作区内容</strong><span>初始化新环境</span></div></figure>
+<p>挂载的远程存储会跳过快照复制 <a class="ref" href="#ref14">[14]</a>。文件快照也不能保证恢复进程内存、外部服务状态或已经提交的写操作。执行器的 WebSocket 传的是命令和结果，模型侧的 response ID 无法替它找回工作目录。</p>
+<p><strong>设计 · 断线演练</strong>　假设命令已生成报告，但执行器在回传成功前掉线。</p>
+<ol>
+<li>事先记录 run、操作 ID、环境 ID、基础提交、依赖版本与待写路径。操作从 pending 转为 confirmed 时一并保存产物摘要。敏感凭据不进入检查点。</li>
+<li>首先尝试重连原会话。若已失效，用最近快照创建新工作区，重新绑定挂载并核对版本。对照操作日志查找报告，检查内容与摘要，缺少证据时标记 unknown。</li>
+<li>只读校验可重跑。对外写操作先凭幂等键查询结果，无法核实时交给人工。成功后再次校验最终文件，记录新的证据。恢复成功的标准包含文件正确和副作用次数正确。</li>
+</ol>
+<h2 id="ch3">04　让应用给出可复核的证据</h2>
+<p><strong>实现案例</strong>　OpenAI 的 Harness Engineering 团队 <a class="ref" href="#ref16">[16]</a> 让每个 Git worktree 都能启动一份应用，用 Chrome DevTools Protocol 检查 DOM、截图与导航，为每个工作区提供短生命周期的日志、指标与链路。Agent 可以用 LogQL 和 PromQL 查证现象。团队还用自定义 lint 和结构测试约束依赖方向，把修复建议写进错误消息。这些是该团队对代码库的改造，接入 Codex 后仍需自行建设。</p>
+<figure class="flow"><div><b>复现</b><strong>独立 worktree + 固定数据</strong><span>重放用户操作</span></div><div><b>取证</b><strong>DOM、日志、指标、trace</strong><span>用 run_id 对齐</span></div><div><b>验收</b><strong>结构测试 + 最终文件</strong><span>固定摘要再交付</span></div></figure>
+<p><strong>设计 · 运行证据</strong>　把模型与工具的 trace、应用自身的 trace、评测结果分开保存，用 run_id 关联。下面两行说明为什么需要同时记录校验时与交付时的版本。摘要只展示前十位，实际比对保留全长。</p>
+<pre><code class="language-jsonl">{"run_id":"r7","seq":4,"event":"validate","digest":"2142625927","pass":true}
+{"run_id":"r7","seq":5,"event":"deliver","digest":"8a446d14de","total":41}
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>检查位置</th>
+<th>可执行判据举例</th>
+<th>失败时给 Agent 的信息</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>提交前</td>
+<td>依赖图中 UI 不得直接导入存储实现</td>
+<td>报告具体边和应调用的服务接口</td>
+</tr>
+<tr>
+<td>隔离运行</td>
+<td>固定账本夹具，导出后解析文件并核对 DOM 总数、来源字段与账本</td>
+<td>保存失败输入、界面快照和差异字段，标明哪份数据具有权威性</td>
+</tr>
+<tr>
+<td>交付前</td>
+<td>对同一不可变字节串校验并交付，摘要不一致就重新验证</td>
+<td>返回最后写入步骤、预期值与实际值</td>
+</tr>
+<tr>
+<td>合并前</td>
+<td>越权、错误放行或关键回归均阻断，其余波动单列复测</td>
+<td>展示基线、候选、样本数及复现命令</td>
+</tr>
+</tbody>
+</table></div>
+<p>将可重复的约束交给确定性检查，表达含糊或证据充分性再交给人工或经校准的模型评审。临时环境销毁前导出脱敏证据，限定保留期。只有最终状态而缺少步骤记录时，可以判定结果错了，却很难确定哪个环节需要修。</p>
+<h2 id="ch4">05　从一条失败 trace 到一次可审核的改动</h2>
+<p><strong>公开范例</strong>　<a class="ref" href="#ref17">[17]</a> Cookbook 用投资分析 Agent 演示流程。保存真实运行记录和人类／模型反馈，生成 Promptfoo 测试，检查当前行为，再让 HALO 结合证据给出优先级和修改建议。现场诊断生成的 <code>codex_handoff.md</code> 供人审核，再交给 Codex 实现一项改动。原例建议检查两份数字与已记录调整之间仍未解释的差额，并查看真正输出的文件。HALO 是 Cookbook 引用的 Context Labs 开源项目 <a class="ref" href="#ref18">[18]</a>。该示例没有确立 Codex 默认会训练自己、修改自身或自动发布。</p>
+<figure class="flow"><div><b>收集</b><strong>失败轨迹 + 成功对照</strong><span>标注期望行为</span></div><div><b>归因</b><strong>找最早出现差异的步骤</strong><span>设计反证实验</span></div><div><b>修改</b><strong>一项可审查的变更</strong><span>固定其他变量</span></div><div><b>验证</b><strong>回归集 + 独立留出集</strong><span>人审后决定合入</span></div></figure>
+<p><strong>设计 · 先排除竞争解释</strong>　只看到输出 41 容易把原因归给模型。先追问权威输入有没有到达、校验器看到了什么，再考虑改提示词。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>假设</th>
+<th>区分实验</th>
+<th>对应改动</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>工具没读到账本</td>
+<td>固定夹具，核对实际读取版本和返回字段</td>
+<td>修复挂载或工具契约</td>
+</tr>
+<tr>
+<td>校验器规则过松</td>
+<td>把错误文件直接输入现有校验器，看它会不会通过</td>
+<td>补全规则并加入负例</td>
+</tr>
+<tr>
+<td>合格文件后来被覆盖</td>
+<td>比对两次摘要，用同一校验器复查交付字节</td>
+<td>把门禁移至交付边界并绑定同一份字节</td>
+</tr>
+<tr>
+<td>评分标准错误</td>
+<td>让独立审核者只看原始资料与产物，隐藏候选版本</td>
+<td>修订标签，重跑两组并保留旧版记录</td>
+</tr>
+</tbody>
+</table></div>
+<p>在 r7 中，两次摘要不同只证明内容变化。把 41 送给原校验器会被拒绝，才支持第三种解释。这能定位误放行的原因，仍需写入日志才能解释谁把 42 改成了 41。</p>
+<h3>可交给编码 Agent 的变更单</h3>
+<blockquote>
+<p>证据为 r7 的第 4、5 步及 edited 案例。只改变交付门禁读取的对象，保持校验规则和模型配置不变。冻结最终字节，校验通过后直接交付该对象。不要校验后重新按路径读取。测试须覆盖校验后损坏、修正后合格和原本正确三种情况。输出补丁与逐例结果，等待人工审核。</p>
+</blockquote>
+<p><strong>设计 · 如何避免拿答案调试</strong>　开发集用于诊断，回归集固化已知行为。按任务家族或数据来源切分独立留出集，隔离近重复样本，诊断者和实现者不能查看留出内容。锁定评分器、工具版本、模型配置和预算，在相同任务上配对比较，多次独立运行，报告修好数、新增失败数、误放行、误拒绝、耗时与费用。出现关键回退就阻断并保留上个版本。若读过留出失败并据此调参，该批转入回归库，下一轮换新留出集。人工复核标签、权限变化和失败样本后决定是否合并。</p>
+<h3>离线实验　把门禁移到交付时</h3>
+<p>将附录源码保存为 <code>replay.py</code>，在文件目录运行 <code>python3 replay.py</code>。Python 3.8+，仅标准库，无网络、密钥或模型调用。唯一变化是将 <code>validate(checked)</code> 改成 <code>validate(final)</code>。夹具约定账本总额为整数 42 且来源为 ledger。脚本输出每例的摘要、旧判定、新判定及期望，候选发生误判时返回非零退出码。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>分组</th>
+<th style="text-align: right;">案例数</th>
+<th style="text-align: right;">旧误放行</th>
+<th style="text-align: right;">旧误拒绝</th>
+<th style="text-align: right;">新误判</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>dev · 最初故障和正确对照</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>reg · 固定回归</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>hold · 模拟留出</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+</tr>
+</tbody>
+</table></div>
+<p>最后一例中旧文件不合格，但交付版已修正。只要摘要变化就拒绝会错杀这个样本，所以应重新校验。七例全部公开，hold 只模拟分组，无法证明泛化。这个实验测试的是门禁逻辑，没有执行 HALO、Promptfoo、真实模型或外部写入，也没有测量线上加速。</p>
+<h2 id="ch6">06　证据索引</h2>
+<p>公开源码固定在 openai/codex 的 <code>cfbdbdcc4a6308425c91e70d30fca332f1bdd530</code>（提交日期 2026-12-28 UTC）。资料查阅于 2026 年 12 月 29 日，文档为当时版本，链接可能随后更新。正文与图表均内嵌在本页，保存后可离线阅读。</p>
+<ol>
+<li><a href="https://openai.com/index/unrolling-the-codex-agent-loop/" id="ref1">Unrolling the Codex agent loop</a></li>
+<li><a href="https://openai.com/index/speeding-up-agentic-workflows-with-websockets/" id="ref2">Speeding up agentic workflows with WebSockets</a></li>
+<li><a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/client.rs#L2026-L2085" id="ref3">Codex · client.rs 增量续接</a></li>
+<li><a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/context_manager/history.rs#L796-L825" id="ref4">Codex · history.rs 条目写入</a></li>
+<li><a href="https://developers.openai.com/api/docs/guides/prompt-caching/" id="ref5">Prompt caching</a></li>
+<li><a href="https://developers.openai.com/api/docs/guides/websocket-mode/" id="ref6">WebSocket mode</a></li>
+<li><a href="https://developers.openai.com/api/docs/guides/compaction" id="ref7">Compaction</a></li>
+<li><a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/compact.rs#L99-L122" id="ref8">Codex · compact.rs 窗口重建</a></li>
+<li><a href="https://openai.com/index/unlocking-the-codex-harness/" id="ref9">Unlocking the Codex harness</a></li>
+<li><a href="https://developers.openai.com/codex/app-server/" id="ref10">Codex App Server 协议与示例</a></li>
+<li><a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/app-server/README.md#L1-L20" id="ref11">Codex · App Server 实验性人工审批</a></li>
+<li><a href="https://learn.chatgpt.com/docs/sandboxing" id="ref12">本地 Sandbox</a></li>
+<li><a href="https://developers.openai.com/api/docs/guides/agents-api/environments/self-hosted" id="ref13">Agents API · Self-hosted sandboxes</a></li>
+<li><a href="https://developers.openai.com/api/docs/guides/agents/sandboxes" id="ref14">Agents SDK · Sandbox Agents</a></li>
+<li><a href="https://developers.openai.com/codex/cloud/environments/" id="ref15">Codex Cloud (Legacy) · 环境缓存</a></li>
+<li><a href="https://openai.com/index/harness-engineering/" id="ref16">Harness engineering</a></li>
+<li><a href="https://developers.openai.com/cookbook/examples/agents_sdk/agent_improvement/guides/agent_improvement_loop/readme" id="ref17">Cookbook · Build an Agent Improvement Loop</a></li>
+<li><a href="https://github.com/context-labs/halo" id="ref18">Context Labs · HALO 开源项目</a></li>
+</ol>
+<h2 id="ch7">附录　完整回放源码</h2>
+<pre><code class="language-python">"""Synthetic artifact gate. Python 3.8+, no packages or network."""
+from hashlib import sha256
+from json import dumps, loads
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+def validate(data):
+    try:
+        obj = loads(data)
+        return (type(obj) is dict and type(obj.get("total")) is int
+                and obj["total"] == 42 and obj.get("source") == "ledger")
+    except (ValueError, UnicodeError):
+        return False
+
+good = b'{"total":42,"source":"ledger"}'
+bad = b'{"total":41,"source":"ledger"}'
+# split, case, last checked bytes, published bytes, expected acceptance
+cases = [
+    ("dev", "edited", good, bad, False),
+    ("dev", "stable", good, good, True),
+    ("reg", "bad-input", bad, bad, False),
+    ("reg", "rechecked", good, good, True),
+    ("hold", "source-lost", good, b'{"total":42}', False),
+    ("hold", "truncated", good, b'{', False),
+    ("hold", "still-valid", bad, good, True),
+]
+def replay(row):
+    split, name, checked, final, expected = row
+    old = validate(checked)
+    new = validate(final)
+    print(dumps(dict(split=split, case=name, checked=digest(checked)[:10],
+                     final=digest(final)[:10], old=old, new=new, expected=expected)))
+    return (int(old != expected), int(new != expected), int(new and not expected))
+
+for split in ("dev", "reg", "hold"):
+    rows = [replay(row) for row in cases if row[0] == split]
+    old, new, unsafe = map(sum, zip(*rows))
+    print(f"{split} n={len(rows)} errors={old}-&gt;{new} false_accept={unsafe}")
+    if new or unsafe:
+        raise SystemExit(1)
+</code></pre>
